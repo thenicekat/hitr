@@ -14,6 +14,7 @@
 //! All three are behind Mutexes; long-running work (`load`) is dispatched to
 //! `spawn_blocking` so the IPC event loop stays responsive.
 
+mod credentials;
 mod curl;
 mod history;
 mod http;
@@ -27,8 +28,10 @@ mod notes_panel;
 mod notes_store;
 mod notes_window;
 mod openapi;
+mod recovery;
 mod updates;
 mod vault;
+mod workspace;
 
 use crate::model::*;
 use crate::vault::VaultState;
@@ -44,6 +47,7 @@ struct AppState {
     root: Mutex<PathBuf>,
     collection: Arc<Mutex<Option<Collection>>>,
     vault: Arc<VaultState>,
+    executions: Mutex<std::collections::HashMap<String, tokio::sync::oneshot::Sender<()>>>,
     #[cfg(unix)]
     mcp_status: Mutex<mcp::Status>,
     #[cfg(unix)]
@@ -56,6 +60,10 @@ fn require_password(state: &AppState) -> Result<SecretString, String> {
 }
 
 fn ensure_cache(state: &AppState) -> Result<(), String> {
+    state
+        .vault
+        .last_used
+        .store(http::now_ms(), std::sync::atomic::Ordering::Relaxed);
     let mut cache = state.vault.cache.lock().unwrap();
     if cache.is_some() {
         return Ok(());
@@ -66,13 +74,24 @@ fn ensure_cache(state: &AppState) -> Result<(), String> {
 }
 
 fn default_root() -> PathBuf {
+    if let Some(dir) = std::env::var_os("HITR_DATA_DIR") {
+        return PathBuf::from(dir).join("collections/default");
+    }
     if let Some(bd) = BaseDirs::new() {
-        return bd.home_dir().join("collections/default");
+        let legacy = bd.home_dir().join("collections/default");
+        return if legacy.is_dir() {
+            legacy
+        } else {
+            bd.data_local_dir().join("hitr/collections/default")
+        };
     }
     PathBuf::from(".")
 }
 
 fn config_path() -> Option<PathBuf> {
+    if let Some(dir) = std::env::var_os("HITR_DATA_DIR") {
+        return Some(PathBuf::from(dir).join("config.json"));
+    }
     let bd = BaseDirs::new()?;
     Some(bd.config_dir().join("hitr").join("config.json"))
 }
@@ -81,16 +100,14 @@ fn read_root_from_config() -> Option<PathBuf> {
     let p = config_path()?;
     let s = std::fs::read_to_string(p).ok()?;
     let v: serde_json::Value = serde_json::from_str(&s).ok()?;
-    v.get("root").and_then(|r| r.as_str()).map(PathBuf::from)
+    v.get("root")
+        .and_then(|r| r.as_str())
+        .filter(|root| !root.is_empty())
+        .map(PathBuf::from)
 }
 
 fn write_root_to_config(root: &std::path::Path) -> Result<(), String> {
-    let p = config_path().ok_or_else(|| "no config dir".to_string())?;
-    if let Some(parent) = p.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
-    let v = serde_json::json!({ "root": root.to_string_lossy() });
-    std::fs::write(p, serde_json::to_string_pretty(&v).unwrap()).map_err(|e| e.to_string())
+    workspace::select(root)
 }
 
 #[tauri::command]
@@ -245,6 +262,10 @@ async fn vault_unlock(state: State<'_, AppState>, password: String) -> Result<()
     let mut cache = state.vault.cache.lock().unwrap();
     *state.vault.password.lock().unwrap() = Some(secret);
     *cache = data;
+    state
+        .vault
+        .last_used
+        .store(http::now_ms(), std::sync::atomic::Ordering::Relaxed);
     Ok(())
 }
 
@@ -292,7 +313,12 @@ fn delete_secret(state: State<AppState>, env: String, name: String) -> Result<()
 }
 
 #[tauri::command]
-fn save_env(env: Env) -> Result<(), String> {
+fn save_env(state: State<AppState>, env: Env) -> Result<(), String> {
+    if env.variables.iter().any(|var| var.secret) {
+        require_password(&state)
+            .map_err(|_| "Unlock credentials before saving secret variables.".to_string())?;
+    }
+    loader::validate_name(&env.name)?;
     loader::write_env(&env)
 }
 
@@ -304,6 +330,7 @@ fn rename_env(state: State<AppState>, old_name: String, new_name: String) -> Res
     if new_name.contains('/') || new_name.contains('\\') {
         return Err("name cannot contain slashes".into());
     }
+    loader::validate_name(&new_name)?;
     let root = state.root.lock().unwrap().clone();
     let dir = root.join("environments");
     let old_path = dir.join(format!("{}.yml", old_name));
@@ -323,6 +350,10 @@ fn rename_env(state: State<AppState>, old_name: String, new_name: String) -> Res
 
     let raw = std::fs::read_to_string(&old_path).map_err(|e| e.to_string())?;
     let mut env: Env = serde_yaml::from_str(&raw).map_err(|e| e.to_string())?;
+    if env.variables.iter().any(|variable| variable.secret) {
+        require_password(&state)
+            .map_err(|_| "Unlock credentials before renaming this environment.".to_string())?;
+    }
     env.name = new_name.clone();
     env.path = new_path.to_string_lossy().to_string();
 
@@ -335,6 +366,10 @@ fn rename_env(state: State<AppState>, old_name: String, new_name: String) -> Res
         vault::write_encrypted(&pw, data)?;
     }
 
+    if !same_file {
+        loader::atomic_write(&new_path, raw.as_bytes())?;
+    }
+    env.revision = loader::revision(&raw);
     loader::write_env(&env)?;
     if !same_file {
         std::fs::remove_file(&old_path).map_err(|e| e.to_string())?;
@@ -348,6 +383,7 @@ fn create_env(
     name: String,
     template_from: Option<String>,
 ) -> Result<Env, String> {
+    loader::validate_name(&name)?;
     let root = state.root.lock().unwrap().clone();
     let dir = root.join("environments");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -359,6 +395,7 @@ fn create_env(
         name: name.clone(),
         variables: vec![],
         path: path.to_string_lossy().to_string(),
+        revision: String::new(),
     };
     if let Some(tpl) = template_from {
         let coll = state.collection.lock().unwrap();
@@ -382,20 +419,95 @@ fn create_env(
 
 #[tauri::command]
 fn delete_env(state: State<AppState>, env: Env) -> Result<(), String> {
-    if state.vault.password.lock().unwrap().is_some() {
-        ensure_cache(&state)?;
-        let pw = require_password(&state)?;
-        let mut cache = state.vault.cache.lock().unwrap();
-        let data = cache.as_mut().unwrap();
-        vault::delete_env_in(data, &env.name);
-        vault::write_encrypted(&pw, data)?;
+    recovery::remove(&state.root.lock().unwrap(), std::path::Path::new(&env.path))
+}
+
+fn protect_request_credentials(state: &AppState, req: &mut Request) -> Result<(), String> {
+    if reqwest::Url::parse(&req.http.url)
+        .is_ok_and(|url| !url.username().is_empty() || url.password().is_some())
+    {
+        return Err(
+            "Move credentials out of the URL and into Authentication before saving.".into(),
+        );
     }
-    loader::delete_env_file(&env)
+    if credentials::has_literal_credentials(req) {
+        ensure_cache(state).map_err(|_| "Unlock credentials before saving this authenticated request. Your draft is still here.".to_string())?;
+        let password = require_password(state)?;
+        let mut cache = state.vault.cache.lock().unwrap();
+        let data = cache.as_mut().ok_or("Unlock credentials before saving.")?;
+        credentials::protect(req, data);
+        vault::write_encrypted(&password, data)?;
+    }
+    Ok(())
 }
 
 #[tauri::command]
-fn save_request(req: Request) -> Result<(), String> {
-    loader::write_request(&req)
+fn save_request(state: State<AppState>, mut req: Request) -> Result<Request, String> {
+    let root = state.root.lock().unwrap().clone();
+    if req.path.is_empty() {
+        let name = if req.info.name.trim().is_empty() {
+            "Untitled request".to_string()
+        } else {
+            req.info.name.clone()
+        };
+        loader::validate_name(&name)?;
+        std::fs::create_dir_all(&root).map_err(|e| e.to_string())?;
+        let mut index = 1;
+        let path = loop {
+            let file = if index == 1 {
+                format!("{name}.yml")
+            } else {
+                format!("{name} {index}.yml")
+            };
+            let candidate = root.join(file);
+            if !candidate.exists() {
+                break candidate;
+            }
+            index += 1;
+        };
+        req.path = path.to_string_lossy().to_string();
+        req.rel_path = path
+            .strip_prefix(&root)
+            .map_err(|e| e.to_string())?
+            .to_string_lossy()
+            .to_string();
+        req.id = req.rel_path.clone();
+        req.info.name = name;
+        req.info.r#type = "http".into();
+    } else {
+        let parent = std::path::Path::new(&req.path)
+            .parent()
+            .ok_or("Invalid request path")?
+            .canonicalize()
+            .map_err(|e| e.to_string())?;
+        if !parent.starts_with(root.canonicalize().map_err(|e| e.to_string())?) {
+            return Err("Request is outside the active collection.".into());
+        }
+    }
+    if !req.revision.is_empty()
+        && std::fs::read_to_string(&req.path)
+            .map(|raw| loader::revision(&raw) != req.revision)
+            .unwrap_or(true)
+    {
+        return Err("This file changed outside Hitr. Keep your draft as a new request or reload before saving.".into());
+    }
+    protect_request_credentials(&state, &mut req)?;
+    loader::write_request(&req)?;
+    req.revision =
+        loader::revision(&std::fs::read_to_string(&req.path).map_err(|e| e.to_string())?);
+    let mut cache = state.collection.lock().unwrap();
+    if let Some(collection) = cache.as_mut() {
+        if let Some(existing) = collection
+            .requests
+            .iter_mut()
+            .find(|item| item.id == req.id)
+        {
+            *existing = req.clone();
+        } else {
+            collection.requests.push(req.clone());
+        }
+    }
+    Ok(req)
 }
 
 #[tauri::command]
@@ -418,50 +530,29 @@ fn rename_request(
     new_name: String,
 ) -> Result<String, String> {
     if new_name.trim().is_empty() {
-        return Err("new name is empty".into());
+        return Err("Enter a request name.".into());
     }
-    if new_name.contains('/') || new_name.contains('\\') {
-        return Err("name cannot contain slashes".into());
-    }
-    let old_req = {
-        let coll = state.collection.lock().unwrap();
-        let c = coll
-            .as_ref()
-            .ok_or_else(|| "collection not loaded".to_string())?;
-        c.requests
-            .iter()
-            .find(|r| r.id == request_id)
-            .cloned()
-            .ok_or_else(|| format!("request not found: {}", request_id))?
-    };
-    let old_path = std::path::PathBuf::from(&old_req.path);
-    let dir = old_path
-        .parent()
-        .ok_or_else(|| "no parent dir".to_string())?;
-    let new_path = dir.join(format!("{}.yml", new_name));
-
-    let same_file = std::fs::canonicalize(&old_path)
-        .ok()
-        .zip(std::fs::canonicalize(&new_path).ok())
-        .map(|(a, b)| a == b)
-        .unwrap_or(false);
-    if new_path.exists() && !same_file {
-        return Err(format!("already exists: {}", new_path.display()));
-    }
-
-    let mut updated = old_req.clone();
-    updated.info.name = new_name.clone();
-    updated.path = new_path.to_string_lossy().to_string();
-    loader::write_request(&updated)?;
-    if !same_file {
-        std::fs::remove_file(&old_path).map_err(|e| e.to_string())?;
-    }
-    Ok(new_path.to_string_lossy().to_string())
+    let mut req = state
+        .collection
+        .lock()
+        .unwrap()
+        .as_ref()
+        .and_then(|collection| {
+            collection
+                .requests
+                .iter()
+                .find(|req| req.id == request_id)
+                .cloned()
+        })
+        .ok_or("Request not found. Reload the collection.")?;
+    req.info.name = new_name;
+    let req = save_request(state, req)?;
+    Ok(req.path)
 }
 
 #[tauri::command]
-fn delete_request(req: Request) -> Result<(), String> {
-    loader::delete_request_file(&req)
+fn delete_request(state: State<AppState>, req: Request) -> Result<(), String> {
+    recovery::remove(&state.root.lock().unwrap(), std::path::Path::new(&req.path))
 }
 
 #[tauri::command]
@@ -511,6 +602,7 @@ fn duplicate_request(state: State<AppState>, request_id: String) -> Result<Strin
     new_req.path = new_path.to_string_lossy().to_string();
     new_req.rel_path = String::new();
     new_req.id = String::new();
+    new_req.revision.clear();
     loader::write_request(&new_req)?;
     Ok(new_path.to_string_lossy().to_string())
 }
@@ -518,75 +610,26 @@ fn duplicate_request(state: State<AppState>, request_id: String) -> Result<Strin
 #[tauri::command]
 fn to_curl(
     state: State<AppState>,
-    request_id: String,
+    req: Request,
     env_name: Option<String>,
+    include_credentials: bool,
 ) -> Result<String, String> {
-    let (req, env) = {
-        let coll = state.collection.lock().unwrap();
-        let c = coll
-            .as_ref()
-            .ok_or_else(|| "collection not loaded".to_string())?;
-        let req = c
-            .requests
-            .iter()
-            .find(|r| r.id == request_id)
-            .cloned()
-            .ok_or_else(|| format!("not found: {}", request_id))?;
-        let env = env_name.and_then(|n| c.envs.iter().find(|e| e.name == n).cloned());
-        (req, env)
-    };
-    let vault_data = if state.vault.password.lock().unwrap().is_some() {
-        ensure_cache(&state)?;
-        state.vault.cache.lock().unwrap().clone()
-    } else {
-        None
-    };
-    let vars = env
-        .as_ref()
-        .map(|e| http::resolve_env_vars(e, vault_data.as_ref()))
-        .unwrap_or_default();
-    Ok(build_curl(&req, &vars))
-}
-
-fn shell_escape(s: &str) -> String {
-    // wrap in single quotes; embed literal quotes via '\''
-    format!("'{}'", s.replace('\'', "'\\''"))
-}
-
-fn build_curl(req: &Request, vars: &std::collections::HashMap<String, String>) -> String {
-    let (url, _) = http::substitute(&req.http.url, vars);
-    let mut lines: Vec<String> = Vec::new();
-    lines.push(format!(
-        "curl -X {} {}",
-        req.http.method.to_uppercase(),
-        shell_escape(&url)
-    ));
-    for h in &req.http.headers {
-        if h.enabled == Some(false) {
-            continue;
-        }
-        let (v, _) = http::substitute(&h.value, vars);
-        lines.push(format!(
-            "  -H {}",
-            shell_escape(&format!("{}: {}", h.name, v))
-        ));
-    }
-    if let Some(body_type) = req.http.body.r#type.as_deref() {
-        let raw = req
-            .http
-            .body
-            .data
-            .as_deref()
-            .or(req.http.body.json.as_deref())
-            .or(req.http.body.text.as_deref())
-            .unwrap_or("");
-        if !raw.is_empty() {
-            let (b, _) = http::substitute(raw, vars);
-            let _ = body_type;
-            lines.push(format!("  --data {}", shell_escape(&b)));
+    let env = selected_environment(&state, env_name.as_deref())?;
+    let data = unlocked_data(&state)?;
+    let prepared = http::prepare(
+        &reqwest::Client::new(),
+        &req,
+        env.as_ref(),
+        data.as_ref(),
+        http::RequestMode::Desktop,
+    )?;
+    let mut values = credentials::values(&prepared, data.as_ref());
+    if let Some(auth) = &req.http.auth_config {
+        if !auth.token.is_empty() && !auth.token.contains("{{") {
+            values.push(auth.token.clone());
         }
     }
-    lines.join(" \\\n")
+    Ok(http::as_curl(&prepared, include_credentials, &values))
 }
 
 #[tauri::command]
@@ -604,14 +647,18 @@ fn import_openapi(
     fill_empty_bodies: bool,
 ) -> Result<openapi::ImportStats, String> {
     let root = state.root.lock().unwrap().clone();
-    openapi::import(
+    openapi::import_with_credentials(
         &root,
         std::path::Path::new(&spec_path),
         &folder_prefix,
         create_env,
         &env_name,
         fill_empty_bodies,
+        |req| protect_request_credentials(&state, req),
     )
+    .map_err(|message| {
+        format!("Import stopped: {message} Requests already added are kept; retrying skips them.")
+    })
 }
 
 #[tauri::command]
@@ -621,50 +668,125 @@ fn import_curl(
     folder: String,
     name: String,
 ) -> Result<String, String> {
+    loader::validate_name(&name)?;
     let mut req = curl::parse_curl(&input)?;
     req.info.name = name.clone();
     let root = state.root.lock().unwrap().clone();
-    let dir = root.join(&folder);
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let path = dir.join(format!("{}.yml", name));
+    let dir = loader::safe_folder(&root, &folder)?;
+    let path = dir.join(format!("{name}.yml"));
     if path.exists() {
-        return Err(format!("already exists: {}", path.display()));
+        return Err("A request with that name already exists. Choose another name.".into());
     }
     req.path = path.to_string_lossy().to_string();
-    loader::write_request(&req)?;
-    Ok(path.to_string_lossy().to_string())
+    req.id = path
+        .strip_prefix(&root)
+        .map_err(|e| e.to_string())?
+        .to_string_lossy()
+        .to_string();
+    req.rel_path = req.id.clone();
+    save_request(state, req).map(|req| req.path)
+}
+
+fn selected_environment(state: &AppState, name: Option<&str>) -> Result<Option<Env>, String> {
+    let Some(name) = name else { return Ok(None) };
+    state
+        .collection
+        .lock()
+        .unwrap()
+        .as_ref()
+        .and_then(|collection| collection.envs.iter().find(|env| env.name == name).cloned())
+        .map(Some)
+        .ok_or_else(|| {
+            "This environment is no longer available. Choose another environment.".into()
+        })
+}
+fn unlocked_data(state: &AppState) -> Result<Option<vault::VaultData>, String> {
+    if state.vault.password.lock().unwrap().is_none() {
+        return Ok(None);
+    }
+    ensure_cache(state)?;
+    Ok(state.vault.cache.lock().unwrap().clone())
 }
 
 #[tauri::command]
 async fn fire_request(
     state: State<'_, AppState>,
-    request_id: String,
+    req: Request,
     env_name: Option<String>,
+    execution_id: String,
 ) -> Result<http::FiredResponse, String> {
-    let (req, env) = {
-        let coll = state.collection.lock().unwrap();
-        let c = coll
-            .as_ref()
-            .ok_or_else(|| "collection not loaded".to_string())?;
-        let req = c
-            .requests
-            .iter()
-            .find(|r| r.id == request_id)
-            .cloned()
-            .ok_or_else(|| format!("request not found: {}", request_id))?;
-        let env = env_name.and_then(|n| c.envs.iter().find(|e| e.name == n).cloned());
-        (req, env)
-    };
-    let vault_data = if state.vault.password.lock().unwrap().is_some() {
-        ensure_cache(&state)?;
-        state.vault.cache.lock().unwrap().clone()
-    } else {
-        None
-    };
-    let resp = http::fire(&req, env.as_ref(), vault_data.as_ref()).await?;
     let root = state.root.lock().unwrap().clone();
-    let _ = history::append(&root, &request_id, &resp);
-    Ok(resp)
+    let env = selected_environment(&state, env_name.as_deref())?;
+    let data = unlocked_data(&state)?;
+    let prepared = http::prepare(
+        &reqwest::Client::new(),
+        &req,
+        env.as_ref(),
+        data.as_ref(),
+        http::RequestMode::Desktop,
+    )?;
+    let mut values = credentials::values(&prepared, data.as_ref());
+    if let Some(auth) = &req.http.auth_config {
+        if !auth.token.is_empty() && !auth.token.contains("{{") {
+            values.push(auth.token.clone());
+        }
+    }
+    let (cancel, cancelled) = tokio::sync::oneshot::channel();
+    state
+        .executions
+        .lock()
+        .unwrap()
+        .insert(execution_id.clone(), cancel);
+    let result = tokio::select! {
+        result = http::fire(&req, env.as_ref(), data.as_ref()) => result,
+        _ = cancelled => Err("Request cancelled. Your previous response is still available.".into()),
+    };
+    state.executions.lock().unwrap().remove(&execution_id);
+    let mut response = result?;
+    response.request_url = reqwest::Url::parse(&response.request_url)
+        .map(|url| credentials::redacted_url(&url, &values))
+        .unwrap_or_else(|_| credentials::redact(&response.request_url, &values));
+    response.final_url = reqwest::Url::parse(&response.final_url)
+        .map(|url| credentials::redacted_url(&url, &values))
+        .unwrap_or_else(|_| credentials::redact(&response.final_url, &values));
+    let record_history = match workspace::read() {
+        Ok(prefs) => prefs.history_enabled,
+        Err(error) => {
+            response.warning = Some(format!(
+                "Response received, but history preferences could not be read: {error}"
+            ));
+            false
+        }
+    };
+    if !req.id.is_empty() && record_history {
+        let mut stored = response.clone();
+        stored.body = credentials::redact(&stored.body, &values);
+        stored.headers = stored
+            .headers
+            .into_iter()
+            .map(|(name, value)| {
+                let value = if credentials::sensitive_name(&name) {
+                    "[REDACTED]".into()
+                } else {
+                    credentials::redact(&value, &values)
+                };
+                (name, value)
+            })
+            .collect();
+        if let Err(error) = history::append(&root, &req.id, &stored) {
+            response.warning = Some(format!(
+                "Response received, but history could not be saved: {error}"
+            ));
+        }
+    }
+    Ok(response)
+}
+
+#[tauri::command]
+fn cancel_request(state: State<AppState>, execution_id: String) {
+    if let Some(cancel) = state.executions.lock().unwrap().remove(&execution_id) {
+        let _ = cancel.send(());
+    }
 }
 
 #[tauri::command]
@@ -680,6 +802,86 @@ fn load_history(
 fn clear_history(state: State<AppState>, request_id: String) -> Result<(), String> {
     let root = state.root.lock().unwrap().clone();
     history::clear(&root, &request_id)
+}
+
+#[tauri::command]
+fn collection_preferences() -> Result<workspace::Preferences, String> {
+    workspace::read()
+}
+
+#[tauri::command]
+fn save_collection_session(
+    state: State<AppState>,
+    mut session: workspace::Session,
+) -> Result<(), String> {
+    let root = state.root.lock().unwrap().to_string_lossy().to_string();
+    if session
+        .draft
+        .as_ref()
+        .is_some_and(credentials::has_literal_credentials)
+    {
+        session.draft = None;
+    }
+    workspace::update(|prefs| {
+        prefs.sessions.insert(root, session);
+    })
+}
+
+#[tauri::command]
+fn set_history_enabled(enabled: bool) -> Result<(), String> {
+    workspace::update(|prefs| prefs.history_enabled = enabled)
+}
+
+#[tauri::command]
+fn restore_deleted_file(state: State<AppState>) -> Result<String, String> {
+    recovery::restore(&state.root.lock().unwrap())
+}
+
+#[tauri::command]
+fn reveal_collection(app: AppHandle, state: State<AppState>) -> Result<(), String> {
+    use tauri_plugin_opener::OpenerExt;
+    app.opener()
+        .open_path(
+            state.root.lock().unwrap().to_string_lossy().to_string(),
+            None::<&str>,
+        )
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn export_backup(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Option<String>, String> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    app.dialog()
+        .file()
+        .set_file_name("Hitr backup.zip")
+        .add_filter("ZIP archive", &["zip"])
+        .save_file(move |path| {
+            let _ = tx.send(path);
+        });
+    let Some(path) = rx.await.map_err(|e| e.to_string())? else {
+        return Ok(None);
+    };
+    let path = path.into_path().map_err(|e| e.to_string())?;
+    let root = state.root.lock().unwrap().clone();
+    let notes = note_path()?.with_file_name("notes.json");
+    let destination = path.clone();
+    tokio::task::spawn_blocking(move || workspace::backup(&root, &destination, Some(&notes)))
+        .await
+        .map_err(|e| e.to_string())??;
+    Ok(Some(path.to_string_lossy().to_string()))
+}
+
+#[tauri::command]
+fn touch_vault(state: State<AppState>) {
+    if state.vault.password.lock().unwrap().is_some() {
+        state
+            .vault
+            .last_used
+            .store(http::now_ms(), std::sync::atomic::Ordering::Relaxed);
+    }
 }
 
 #[tauri::command]
@@ -771,6 +973,9 @@ fn save_notes_preferences(
 }
 
 fn note_path() -> Result<PathBuf, String> {
+    if let Some(dir) = std::env::var_os("HITR_DATA_DIR") {
+        return Ok(PathBuf::from(dir).join("quick-note.txt"));
+    }
     let dirs = BaseDirs::new().ok_or("Cannot find the application data directory")?;
     Ok(dirs.data_local_dir().join("hitr").join("quick-note.txt"))
 }
@@ -966,6 +1171,7 @@ pub fn run() {
                 root: Mutex::new(root.clone()),
                 collection: Arc::new(Mutex::new(None)),
                 vault: Arc::new(VaultState::default()),
+                executions: Mutex::new(std::collections::HashMap::new()),
                 #[cfg(unix)]
                 mcp_status: Mutex::new(mcp::Status::Disabled),
                 #[cfg(unix)]
@@ -975,6 +1181,27 @@ pub fn run() {
             if app.state::<AppState>().mcp_access.enabled() {
                 mcp::start(app.handle().clone());
             }
+            let handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                loop {
+                    tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+                    let state = handle.state::<AppState>();
+                    let last = state
+                        .vault
+                        .last_used
+                        .load(std::sync::atomic::Ordering::Relaxed);
+                    if http::now_ms().saturating_sub(last) > 15 * 60 * 1000 {
+                        let mut cache = state.vault.cache.lock().unwrap();
+                        let mut password = state.vault.password.lock().unwrap();
+                        if password.take().is_some() {
+                            *cache = None;
+                            #[cfg(unix)]
+                            state.mcp_access.revoke();
+                            let _ = handle.emit("vault-locked", ());
+                        }
+                    }
+                }
+            });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -1023,6 +1250,14 @@ pub fn run() {
             duplicate_request,
             to_curl,
             fire_request,
+            cancel_request,
+            collection_preferences,
+            save_collection_session,
+            set_history_enabled,
+            restore_deleted_file,
+            export_backup,
+            reveal_collection,
+            touch_vault,
             load_history,
             clear_history,
             pick_folder,

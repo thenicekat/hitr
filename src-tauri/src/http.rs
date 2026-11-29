@@ -20,6 +20,88 @@ pub struct FiredResponse {
     pub body: String,
     pub is_json: bool,
     pub final_url: String,
+    #[serde(default)]
+    pub sent_at: u64,
+    #[serde(default)]
+    pub environment: String,
+    #[serde(default)]
+    pub method: String,
+    #[serde(default)]
+    pub request_url: String,
+    #[serde(default)]
+    pub body_note: Option<String>,
+    #[serde(default)]
+    pub warning: Option<String>,
+}
+
+pub fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+
+pub fn request_vars(env: Option<&Env>, vault_data: Option<&VaultData>) -> HashMap<String, String> {
+    let mut vars = env
+        .map(|env| resolve_env_vars(env, vault_data))
+        .unwrap_or_default();
+    if let Some(data) = vault_data {
+        for (key, value) in &data.secrets {
+            if let Some(name) = key.strip_prefix("requests/") {
+                vars.insert(name.to_string(), value.clone());
+            }
+        }
+    }
+    vars
+}
+
+pub fn as_curl(
+    request: &reqwest::Request,
+    include_credentials: bool,
+    secrets: &[String],
+) -> String {
+    fn quote(s: &str) -> String {
+        format!("'{}'", s.replace('\'', "'\\''"))
+    }
+    let protect = |text: &str| {
+        if include_credentials {
+            return text.to_string();
+        }
+        let mut out = text.to_string();
+        let mut secrets = secrets.to_vec();
+        secrets.sort_by_key(|s| std::cmp::Reverse(s.len()));
+        for secret in secrets.iter().filter(|s| !s.is_empty()) {
+            out = out.replace(secret, "REDACTED");
+            let encoded: String = url::form_urlencoded::byte_serialize(secret.as_bytes()).collect();
+            out = out.replace(&encoded, "REDACTED");
+        }
+        out
+    };
+    let mut lines = vec![format!(
+        "curl --request {} {}",
+        request.method(),
+        quote(&if include_credentials {
+            request.url().to_string()
+        } else {
+            crate::credentials::redacted_url(request.url(), secrets)
+        })
+    )];
+    for (name, value) in request.headers() {
+        let value = value.to_str().unwrap_or_default();
+        let value = if !include_credentials && crate::credentials::sensitive_name(name.as_str()) {
+            "REDACTED".to_string()
+        } else {
+            protect(value)
+        };
+        lines.push(format!("  --header {}", quote(&format!("{name}: {value}"))));
+    }
+    if let Some(body) = request.body().and_then(|body| body.as_bytes()) {
+        lines.push(format!(
+            "  --data-raw {}",
+            quote(&protect(&String::from_utf8_lossy(body)))
+        ));
+    }
+    lines.join(" \\\n")
 }
 
 /// Merge non-secret env values with secret values pulled from the vault.
@@ -151,11 +233,15 @@ pub async fn fire(
 ) -> Result<FiredResponse, String> {
     let client = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::limited(5))
+        .timeout(std::time::Duration::from_secs(30))
+        .connect_timeout(std::time::Duration::from_secs(10))
         .build()
         .map_err(|e| e.to_string())?;
     let request = prepare(&client, req, env, vault_data, RequestMode::Desktop)?;
     let started = Instant::now();
-    let resp = client.execute(request).await.map_err(|e| e.to_string())?;
+    let sent_at = now_ms();
+    let request_url = request.url().to_string();
+    let mut resp = client.execute(request).await.map_err(network_error)?;
     let status = resp.status().as_u16();
     let status_text = resp.status().canonical_reason().unwrap_or("").to_string();
     let final_url = resp.url().to_string();
@@ -167,7 +253,31 @@ pub async fn fire(
     let is_json = headers
         .iter()
         .any(|(k, v)| k.eq_ignore_ascii_case("content-type") && v.contains("json"));
-    let text = resp.text().await.map_err(|e| e.to_string())?;
+    const MAX_BODY: usize = 5 * 1024 * 1024;
+    let mut bytes = Vec::new();
+    let mut body_note = None;
+    while let Some(chunk) = resp.chunk().await.map_err(network_error)? {
+        let available = MAX_BODY.saturating_sub(bytes.len());
+        bytes.extend_from_slice(&chunk[..chunk.len().min(available)]);
+        if chunk.len() > available {
+            body_note = Some("Response preview limited to 5 MB.".into());
+            break;
+        }
+    }
+    let text = match String::from_utf8(bytes) {
+        Ok(text) => text,
+        Err(error) if body_note.is_some() && error.utf8_error().error_len().is_none() => {
+            String::from_utf8_lossy(&error.as_bytes()[..error.utf8_error().valid_up_to()])
+                .into_owned()
+        }
+        Err(error) => {
+            body_note = Some(format!(
+                "Binary response ({} bytes received). Text preview unavailable.",
+                error.as_bytes().len()
+            ));
+            String::new()
+        }
+    };
     let body = if is_json {
         serde_json::from_str::<serde_json::Value>(&text)
             .and_then(|v| serde_json::to_string_pretty(&v))
@@ -184,7 +294,25 @@ pub async fn fire(
         body,
         is_json,
         final_url,
+        sent_at,
+        environment: env
+            .map(|env| env.name.clone())
+            .unwrap_or_else(|| "No environment".into()),
+        method: req.http.method.clone(),
+        request_url,
+        body_note,
+        warning: None,
     })
+}
+
+fn network_error(error: reqwest::Error) -> String {
+    if error.is_timeout() {
+        "Request timed out after 30 seconds. Check the server and try again.".into()
+    } else if error.is_connect() {
+        "Could not connect. Check the address, network, and whether the server is running.".into()
+    } else {
+        format!("Could not complete the request: {}", error.without_url())
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -201,9 +329,7 @@ pub fn prepare(
     vault_data: Option<&VaultData>,
     mode: RequestMode,
 ) -> Result<reqwest::Request, String> {
-    let vars = env
-        .map(|e| resolve_env_vars(e, vault_data))
-        .unwrap_or_default();
+    let vars = request_vars(env, vault_data);
     let mut all_missing = std::collections::BTreeSet::new();
 
     let (url, miss) = substitute(&req.http.url, &vars);
@@ -213,7 +339,7 @@ pub fn prepare(
 
     if url.contains("{{") {
         return Err(format!(
-            "unresolved var(s) in url: {} — set values via env editor",
+            "Missing variables: {}. Set their values in environment settings or unlock saved credentials.",
             all_missing.iter().cloned().collect::<Vec<_>>().join(", ")
         ));
     }
@@ -222,7 +348,10 @@ pub fn prepare(
 
     let m = reqwest::Method::from_bytes(method.as_bytes()).map_err(|e| e.to_string())?;
     let mut parsed =
-        reqwest::Url::parse(&url).map_err(|e| format!("invalid url `{}`: {}", url, e))?;
+        reqwest::Url::parse(&url).map_err(|_| "Enter a complete HTTP or HTTPS URL.".to_string())?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return Err("Use an HTTP or HTTPS URL.".into());
+    }
     if mode == RequestMode::Mcp {
         if parsed.scheme() != "https"
             || !parsed.username().is_empty()
@@ -246,7 +375,7 @@ pub fn prepare(
             .any(|header| header.enabled != Some(false) && header.name.eq_ignore_ascii_case("host"))
             || req.http.auth_config.as_ref().is_some_and(|auth| {
                 auth.mode == "api_key"
-                    && auth.r#in == "header"
+                    && matches!(auth.r#in.as_str(), "" | "header")
                     && auth.key.eq_ignore_ascii_case("host")
             })
         {
@@ -256,11 +385,15 @@ pub fn prepare(
     // Append enabled params from the params tab. Existing query keys in the
     // URL are left alone; params tab rows are added, so URL wins on conflict.
     // Substitute {{var}} in each key/value first.
+    let existing_query: std::collections::HashSet<String> = parsed
+        .query_pairs()
+        .map(|(name, _)| name.into_owned())
+        .collect();
     for p in &req.http.params {
         if p.enabled == Some(false) {
             continue;
         }
-        if p.name.is_empty() {
+        if p.name.is_empty() || existing_query.contains(&p.name) {
             continue;
         }
         let (k, mk) = substitute(&p.name, &vars);
@@ -282,7 +415,7 @@ pub fn prepare(
         .unwrap_or("inherit");
     if auth_mode == "api_key" {
         if let Some(ac) = &req.http.auth_config {
-            if ac.r#in == "query" || ac.r#in.is_empty() {
+            if ac.r#in == "query" {
                 let (val, missing) = substitute(&ac.token, &vars);
                 all_missing.extend(missing);
                 let key = ac.key.as_str();
@@ -327,7 +460,7 @@ pub fn prepare(
         "api_key" => {
             if let Some(ac) = &req.http.auth_config {
                 // header placement only — query was handled above
-                if ac.r#in == "header" {
+                if ac.r#in == "header" || ac.r#in.is_empty() {
                     let (val, missing) = substitute(&ac.token, &vars);
                     all_missing.extend(missing);
                     let key = ac.key.as_str();
@@ -357,13 +490,11 @@ pub fn prepare(
             if !has_auth_header {
                 if let Some(bearer) = vars.get("bearerToken") {
                     rb = rb.header("Authorization", format!("Bearer {}", bearer));
-                } else if mode == RequestMode::Mcp
-                    && env.is_some_and(|env| {
-                        env.variables
-                            .iter()
-                            .any(|v| v.name == "bearerToken" && v.secret)
-                    })
-                {
+                } else if env.is_some_and(|env| {
+                    env.variables
+                        .iter()
+                        .any(|v| v.name == "bearerToken" && v.secret)
+                }) {
                     all_missing.insert("bearerToken".to_string());
                 }
             }
@@ -409,7 +540,7 @@ pub fn prepare(
 
     if !all_missing.is_empty() {
         return Err(format!(
-            "unresolved var(s): {} — set values via env editor",
+            "Missing variables: {}. Set their values in environment settings or unlock saved credentials.",
             all_missing.into_iter().collect::<Vec<_>>().join(", ")
         ));
     }
@@ -471,5 +602,121 @@ mod tests {
             ..Default::default()
         };
         assert!(!resolve_env_vars(&env, None).contains_key("token"));
+    }
+}
+
+#[cfg(test)]
+mod consumer_tests {
+    use super::*;
+    fn request() -> Request {
+        let mut req = Request::default();
+        req.http.method = "POST".into();
+        req.http.url = "https://example.test/items".into();
+        req
+    }
+    #[test]
+    fn curl_and_wire_share_query_auth_json_and_comment_handling() {
+        let mut req = request();
+        req.http.params.push(KV {
+            name: "q".into(),
+            value: "a b&c".into(),
+            enabled: Some(true),
+            ..Default::default()
+        });
+        req.http.body = Body {
+            r#type: Some("json".into()),
+            data: Some("{\"n\":1 /* remove */}".into()),
+            ..Default::default()
+        };
+        req.http.auth_config = Some(AuthConfig {
+            mode: "bearer".into(),
+            token: "fixture-secret".into(),
+            ..Default::default()
+        });
+        let wire = prepare(
+            &reqwest::Client::new(),
+            &req,
+            None,
+            None,
+            RequestMode::Desktop,
+        )
+        .unwrap();
+        let curl = as_curl(&wire, true, &[]);
+        assert!(curl.contains(wire.url().as_str()));
+        assert!(curl.contains("Bearer fixture-secret"));
+        assert!(curl.contains("application/json"));
+        assert!(!curl.contains("remove"));
+        let redacted = as_curl(&wire, false, &["fixture-secret".into()]);
+        assert!(!redacted.contains("fixture-secret"));
+        let imported = crate::curl::parse_curl(&curl).unwrap();
+        let copied_wire = prepare(
+            &reqwest::Client::new(),
+            &imported,
+            None,
+            None,
+            RequestMode::Desktop,
+        )
+        .unwrap();
+        assert_eq!(wire.method(), copied_wire.method());
+        assert_eq!(wire.url(), copied_wire.url());
+        assert_eq!(wire.headers(), copied_wire.headers());
+        assert_eq!(
+            wire.body().unwrap().as_bytes(),
+            copied_wire.body().unwrap().as_bytes()
+        );
+    }
+    #[test]
+    fn api_key_defaults_to_header_and_query_requires_explicit_placement() {
+        let mut req = request();
+        req.http.auth_config = Some(AuthConfig {
+            mode: "api_key".into(),
+            key: "X-API-Key".into(),
+            token: "fixture-key".into(),
+            ..Default::default()
+        });
+        let wire = prepare(
+            &reqwest::Client::new(),
+            &req,
+            None,
+            None,
+            RequestMode::Desktop,
+        )
+        .unwrap();
+        assert_eq!(wire.headers()["X-API-Key"], "fixture-key");
+        assert_eq!(wire.url().query(), None);
+        req.http.auth_config.as_mut().unwrap().r#in = "query".into();
+        let wire = prepare(
+            &reqwest::Client::new(),
+            &req,
+            None,
+            None,
+            RequestMode::Desktop,
+        )
+        .unwrap();
+        assert!(!wire.headers().contains_key("X-API-Key"));
+        assert!(wire
+            .url()
+            .query_pairs()
+            .any(|(name, value)| name == "X-API-Key" && value == "fixture-key"));
+    }
+    #[tokio::test]
+    async fn captures_context_and_handles_binary_responses() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = [0; 2048];
+            stream.read(&mut request).await.unwrap();
+            stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nContent-Type: application/octet-stream\r\nConnection: close\r\n\r\n\xff\xfe").await.unwrap();
+        });
+        let mut req = request();
+        req.http.url = url;
+        let result = fire(&req, None, None).await.unwrap();
+        server.await.unwrap();
+        assert_eq!(result.method, "POST");
+        assert!(result.sent_at > 0);
+        assert!(result.body.is_empty());
+        assert!(result.body_note.unwrap().contains("Binary"));
     }
 }

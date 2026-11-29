@@ -1,8 +1,8 @@
 [package]
 name = "hitr"
 version = "0.2.12"
-description = "A Tauri App"
-authors = ["you"]
+description = "Private API requests, notes, tasks, and quiet reminders"
+authors = ["Hitr contributors"]
 edition = "2021"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
@@ -24,6 +24,8 @@ tauri-plugin-dialog = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serde_yaml = "0.9"
+yaml-edit = "0.3.6"
+zip = { version = "2", default-features = false, features = ["deflate"] }
 walkdir = "2"
 sha2 = "0.10"
 hex = "0.4"
@@ -44,14 +46,6 @@ rmcp = { version = "3.11", default-features = false, features = ["server", "macr
 rcgen = { version = "0.14", default-features = false, features = ["ring"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 
-
-# Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
-[profile.release]
-codegen-units = 1
-lto = true
-opt-level = 3
-panic = "abort"
-strip = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 tauri-nspanel = "2.1"

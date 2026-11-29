@@ -109,3 +109,6 @@ footer { display: flex; align-items: center; justify-content: space-between; fle
 .note-editor .stack-upcoming { display: none; }
 .note-editor .stack-toggle { margin-left: 8px; padding: 2px 5px; border: 0; border-radius: 4px; background: var(--bg2); color: var(--fg-dim); font: 11px -apple-system, BlinkMacSystemFont, sans-serif; cursor: pointer; }
 .stack-input { box-sizing: border-box; width: 100%; resize: vertical; padding: 8px; border: 1px solid var(--border); border-radius: 5px; background: var(--bg2); color: var(--fg); font: inherit; }
+
+/* Keep the API workspace discoverable while notes remain the launch surface. */
+.open-apis { display: flex; gap: 4px; width: auto; padding-inline: 5px; font-size: 11px; }

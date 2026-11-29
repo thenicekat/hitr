@@ -78,18 +78,12 @@ struct CreateEnvArgs<'a> {
     template_from: Option<&'a str>,
 }
 #[derive(Serialize)]
-struct CreateRequestArgs<'a> {
-    folder: &'a str,
-    name: &'a str,
-    method: &'a str,
-    url: &'a str,
-}
-#[derive(Serialize)]
-struct FireArgs<'a> {
-    #[serde(rename = "requestId")]
-    request_id: &'a str,
-    #[serde(rename = "envName", skip_serializing_if = "Option::is_none")]
+struct ExecuteArgs<'a> {
+    req: &'a Request,
+    #[serde(rename = "envName")]
     env_name: Option<&'a str>,
+    #[serde(rename = "executionId")]
+    execution_id: &'a str,
 }
 
 #[derive(Serialize)]
@@ -141,9 +135,6 @@ pub async fn vault_lock() -> Result<(), String> {
     call_unit("vault_lock", Empty {}).await
 }
 
-pub async fn get_root() -> Result<String, String> {
-    call("get_root", Empty {}).await
-}
 pub async fn set_root(root: &str) -> Result<(), String> {
     call_unit("set_root", SetRootArgs { root }).await
 }
@@ -185,25 +176,8 @@ pub async fn rename_env(old_name: &str, new_name: &str) -> Result<Env, String> {
 pub async fn delete_env(env: &Env) -> Result<(), String> {
     call_unit("delete_env", EnvArg { env }).await
 }
-pub async fn save_request(req: &Request) -> Result<(), String> {
-    call_unit("save_request", RequestArg { req }).await
-}
-pub async fn create_request(
-    folder: &str,
-    name: &str,
-    method: &str,
-    url: &str,
-) -> Result<String, String> {
-    call(
-        "create_request",
-        CreateRequestArgs {
-            folder,
-            name,
-            method,
-            url,
-        },
-    )
-    .await
+pub async fn save_request(req: &Request) -> Result<Request, String> {
+    call("save_request", RequestArg { req }).await
 }
 #[derive(Serialize)]
 struct ImportCurlArgs<'a> {
@@ -272,17 +246,27 @@ pub async fn import_openapi(
     .await
 }
 pub async fn fire_request(
-    request_id: &str,
+    req: &Request,
     env_name: Option<&str>,
+    execution_id: &str,
 ) -> Result<FiredResponse, String> {
     call(
         "fire_request",
-        FireArgs {
-            request_id,
+        ExecuteArgs {
+            req,
             env_name,
+            execution_id,
         },
     )
     .await
+}
+pub async fn cancel_request(execution_id: &str) -> Result<(), String> {
+    #[derive(Serialize)]
+    struct Args<'a> {
+        #[serde(rename = "executionId")]
+        execution_id: &'a str,
+    }
+    call_unit("cancel_request", Args { execution_id }).await
 }
 
 #[derive(Serialize)]
@@ -290,35 +274,28 @@ struct RequestIdArg<'a> {
     #[serde(rename = "requestId")]
     request_id: &'a str,
 }
-pub async fn duplicate_request(request_id: &str) -> Result<String, String> {
-    call("duplicate_request", RequestIdArg { request_id }).await
-}
 pub async fn delete_request(req: &Request) -> Result<(), String> {
     call_unit("delete_request", RequestArg { req }).await
 }
-#[derive(Serialize)]
-struct RenameRequestArgs<'a> {
-    #[serde(rename = "requestId")]
-    request_id: &'a str,
-    #[serde(rename = "newName")]
-    new_name: &'a str,
-}
-pub async fn rename_request(request_id: &str, new_name: &str) -> Result<String, String> {
-    call(
-        "rename_request",
-        RenameRequestArgs {
-            request_id,
-            new_name,
-        },
-    )
-    .await
-}
-pub async fn to_curl(request_id: &str, env_name: Option<&str>) -> Result<String, String> {
+pub async fn to_curl(
+    req: &Request,
+    env_name: Option<&str>,
+    include_credentials: bool,
+) -> Result<String, String> {
+    #[derive(Serialize)]
+    struct Args<'a> {
+        req: &'a Request,
+        #[serde(rename = "envName")]
+        env_name: Option<&'a str>,
+        #[serde(rename = "includeCredentials")]
+        include_credentials: bool,
+    }
     call(
         "to_curl",
-        FireArgs {
-            request_id,
+        Args {
+            req,
             env_name,
+            include_credentials,
         },
     )
     .await
@@ -402,4 +379,31 @@ pub async fn open_api_workspace() -> Result<(), String> {
 
 pub async fn open_notes_workspace() -> Result<(), String> {
     call_unit("open_notes_workspace", Empty {}).await
+}
+
+pub async fn collection_preferences() -> Result<CollectionPreferences, String> {
+    call("collection_preferences", Empty {}).await
+}
+pub async fn save_collection_session(session: &CollectionSession) -> Result<(), String> {
+    #[derive(Serialize)]
+    struct Args<'a> {
+        session: &'a CollectionSession,
+    }
+    call_unit("save_collection_session", Args { session }).await
+}
+pub async fn set_history_enabled(enabled: bool) -> Result<(), String> {
+    #[derive(Serialize)]
+    struct Args {
+        enabled: bool,
+    }
+    call_unit("set_history_enabled", Args { enabled }).await
+}
+pub async fn restore_deleted_file() -> Result<String, String> {
+    call("restore_deleted_file", Empty {}).await
+}
+pub async fn export_backup() -> Result<Option<String>, String> {
+    call("export_backup", Empty {}).await
+}
+pub async fn reveal_collection() -> Result<(), String> {
+    call_unit("reveal_collection", Empty {}).await
 }

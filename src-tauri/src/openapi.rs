@@ -686,70 +686,39 @@ pub fn preview(spec_path: &Path) -> Result<ImportPreview, String> {
 /// Fill only an empty JSON body on the matching request. Keep unknown YAML
 /// fields, and leave edited or mismatched requests untouched.
 fn fill_empty_body(file: &Path, method: &str, url: &str, body: &Body) -> Result<bool, String> {
-    let Some(template) = body.data.as_deref().filter(|s| !s.is_empty()) else {
+    let Some(template) = body.data.as_deref().filter(|value| !value.is_empty()) else {
         return Ok(false);
     };
     if body.r#type.as_deref() != Some("json") {
         return Ok(false);
     }
     let raw = std::fs::read_to_string(file).map_err(|e| e.to_string())?;
-    let mut doc: serde_yaml::Value = serde_yaml::from_str(&raw).map_err(|e| e.to_string())?;
-    let Some(http) = doc
-        .get_mut("http")
-        .and_then(serde_yaml::Value::as_mapping_mut)
-    else {
-        return Ok(false);
-    };
-    if http
-        .get("method")
-        .and_then(serde_yaml::Value::as_str)
-        .is_none_or(|m| !m.eq_ignore_ascii_case(method))
-        || http.get("url").and_then(serde_yaml::Value::as_str) != Some(url)
+    let mut req: Request = serde_yaml::from_str(&raw).map_err(|e| e.to_string())?;
+    if !req.http.method.eq_ignore_ascii_case(method)
+        || req.http.url != url
+        || req.http.body.r#type.as_deref() != Some("json")
     {
         return Ok(false);
     }
-    let Some(existing) = http
-        .get_mut("body")
-        .and_then(serde_yaml::Value::as_mapping_mut)
-    else {
+    if [
+        &req.http.body.data,
+        &req.http.body.json,
+        &req.http.body.text,
+    ]
+    .into_iter()
+    .flatten()
+    .any(|value| !value.trim().is_empty())
+    {
         return Ok(false);
-    };
-    if existing.get("type").and_then(serde_yaml::Value::as_str) != Some("json") {
-        return Ok(false);
     }
-    for key in ["data", "json", "text"] {
-        if let Some(value) = existing.get(key) {
-            if !value.is_null() && value.as_str().is_none_or(|s| !s.trim().is_empty()) {
-                return Ok(false);
-            }
-        }
-    }
-    existing.insert(
-        serde_yaml::Value::String("data".into()),
-        serde_yaml::Value::String(template.into()),
-    );
-    let output = serde_yaml::to_string(&doc).map_err(|e| e.to_string())?;
-    use std::io::Write;
-    let parent = file
-        .parent()
-        .ok_or_else(|| "request has no parent directory".to_string())?;
-    let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
-    temp.as_file()
-        .set_permissions(
-            std::fs::metadata(file)
-                .map_err(|e| e.to_string())?
-                .permissions(),
-        )
-        .map_err(|e| e.to_string())?;
-    temp.write_all(output.as_bytes())
-        .map_err(|e| e.to_string())?;
-    if std::fs::read_to_string(file).map_err(|e| e.to_string())? != raw {
-        return Err(format!("request changed during import: {}", file.display()));
-    }
-    temp.persist(file).map_err(|e| e.to_string())?;
+    req.http.body.data = Some(template.into());
+    req.path = file.to_string_lossy().to_string();
+    req.revision = crate::loader::revision(&raw);
+    crate::loader::write_request(&req)?;
     Ok(true)
 }
 
+#[cfg(test)]
 pub fn import(
     root: &Path,
     spec_path: &Path,
@@ -758,17 +727,36 @@ pub fn import(
     env_name: &str,
     fill_empty_bodies: bool,
 ) -> Result<ImportStats, String> {
+    import_with_credentials(
+        root,
+        spec_path,
+        folder_prefix,
+        create_env,
+        env_name,
+        fill_empty_bodies,
+        |_| Ok(()),
+    )
+}
+
+pub fn import_with_credentials(
+    root: &Path,
+    spec_path: &Path,
+    folder_prefix: &str,
+    create_env: bool,
+    env_name: &str,
+    fill_empty_bodies: bool,
+    mut protect: impl FnMut(&mut Request) -> Result<(), String>,
+) -> Result<ImportStats, String> {
     let spec = read_spec(spec_path)?;
     let mut written = 0usize;
     let mut skipped = 0usize;
     let mut filled_empty_bodies = 0usize;
     let ops = iter_ops(&spec);
 
-    let base_dir = if folder_prefix.is_empty() {
-        root.to_path_buf()
-    } else {
-        root.join(folder_prefix)
-    };
+    let base_dir = crate::loader::safe_folder(root, folder_prefix)?;
+    if create_env {
+        crate::loader::validate_name(env_name)?;
+    }
 
     for (idx, (path, method, op)) in ops.iter().enumerate() {
         let folder = folder_of(op);
@@ -790,7 +778,7 @@ pub fn import(
         }
         let (headers, params) = extract_params(op, &spec);
         let body = extract_body(op, &spec);
-        let req = Request {
+        let mut req = Request {
             info: Info {
                 name: name.clone(),
                 r#type: "http".into(),
@@ -809,7 +797,9 @@ pub fn import(
             path: file.to_string_lossy().to_string(),
             rel_path: String::new(),
             id: String::new(),
+            revision: String::new(),
         };
+        protect(&mut req)?;
         crate::loader::write_request(&req)?;
         written += 1;
     }
@@ -831,6 +821,7 @@ pub fn import(
                 name: env_name.to_string(),
                 variables: vars,
                 path: env_path.to_string_lossy().to_string(),
+                revision: String::new(),
             };
             crate::loader::write_env(&env)?;
             Some(env_name.to_string())
@@ -982,5 +973,51 @@ components:
             params.iter().find(|p| p.name == "enabled").unwrap().value,
             "false"
         );
+    }
+}
+
+#[cfg(test)]
+mod credential_import_tests {
+    use super::*;
+    #[test]
+    fn credential_examples_are_protected_before_import_writes_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("collection");
+        std::fs::create_dir(&root).unwrap();
+        let spec = dir.path().join("spec.yaml");
+        std::fs::write(
+            &spec,
+            r#"openapi: 3.0.3
+info: {title: Credentials, version: '1.0'}
+servers: [{url: 'https://example.test'}]
+paths:
+  /items:
+    get:
+      summary: List items
+      parameters:
+        - in: header
+          name: X-API-Key
+          schema: {type: string}
+          example: fixture-import-secret
+      responses:
+        '200': {description: OK}
+"#,
+        )
+        .unwrap();
+        let mut vault = crate::vault::VaultData::default();
+        import_with_credentials(&root, &spec, "", false, "", false, |req| {
+            crate::credentials::protect(req, &mut vault);
+            Ok(())
+        })
+        .unwrap();
+        let collection = crate::loader::load_collection(&root).unwrap();
+        assert_eq!(collection.requests.len(), 1);
+        let raw = std::fs::read_to_string(&collection.requests[0].path).unwrap();
+        assert!(!raw.contains("fixture-import-secret"));
+        assert!(raw.contains("hitr_secret_"));
+        assert!(vault
+            .secrets
+            .values()
+            .any(|value| value == "fixture-import-secret"));
     }
 }

@@ -5,7 +5,7 @@
 //! means: single/double-quoted args with escapes, backslash line
 //! continuations, and the ~15 flags most requests use.
 //!
-//! Explicitly ignored: `-F/--form` (multipart), `-b/--cookie`, `-u/--user`.
+//! Unsupported options fail explicitly; authentication and cookie values survive import.
 //! Add if the need is real.
 
 use crate::model::*;
@@ -78,6 +78,7 @@ pub fn parse_curl(input: &str) -> Result<Request, String> {
     let mut headers: Vec<KV> = Vec::new();
     let mut body_data: Option<String> = None;
     let mut body_kind: &str = "text";
+    let mut auth_config = None;
 
     while let Some(tok) = tokens.next() {
         match tok.as_str() {
@@ -101,7 +102,15 @@ pub fn parse_curl(input: &str) -> Result<Request, String> {
             }
             "-d" | "--data" | "--data-raw" | "--data-binary" | "--data-ascii" => {
                 if let Some(d) = tokens.next() {
-                    body_data = Some(d);
+                    if tok != "--data-raw" && d.starts_with('@') {
+                        return Err("cURL file bodies are not supported. Paste the file content into the Body tab.".into());
+                    }
+                    if let Some(existing) = body_data.as_mut() {
+                        existing.push('&');
+                        existing.push_str(&d);
+                    } else {
+                        body_data = Some(d);
+                    }
                 }
             }
             "--json" => {
@@ -128,18 +137,41 @@ pub fn parse_curl(input: &str) -> Result<Request, String> {
                 }
             }
             "-u" | "--user" => {
-                let _ = tokens.next();
+                let value = tokens
+                    .next()
+                    .ok_or("Basic authentication needs a username and password.")?;
+                let (user, password) = value
+                    .split_once(':')
+                    .ok_or("Use username:password for Basic authentication.")?;
+                auth_config = Some(AuthConfig {
+                    mode: "basic".into(),
+                    key: user.into(),
+                    token: password.into(),
+                    ..Default::default()
+                });
             }
-            "--compressed" | "-i" | "-s" | "-S" | "-L" | "-k" | "--insecure" | "-v"
-            | "--verbose" | "-4" | "-6" | "-#" | "--progress-bar" | "-N" | "--no-buffer" | "-g"
-            | "--globoff" | "-o" | "-O" => {}
-            "-A" | "--user-agent" | "-e" | "--referer" | "-b" | "--cookie"
-            | "--connect-timeout" | "--max-time" | "--proxy" | "-x" | "-o " | "-O "
-            | "--output" | "--upload-file" | "-T" | "--cacert" | "--cert" | "--key" => {
-                let _ = tokens.next();
+            "-b" | "--cookie" | "-A" | "--user-agent" | "-e" | "--referer" => {
+                let value = tokens.next().ok_or("This cURL option needs a value.")?;
+                if matches!(tok.as_str(), "-b" | "--cookie") && !value.contains('=') {
+                    return Err("Cookie files are not supported. Use a Cookie header or paste cookie values.".into());
+                }
+                let name = match tok.as_str() {
+                    "-b" | "--cookie" => "Cookie",
+                    "-A" | "--user-agent" => "User-Agent",
+                    _ => "Referer",
+                };
+                headers.push(KV {
+                    name: name.into(),
+                    value,
+                    enabled: Some(true),
+                    ..Default::default()
+                });
             }
+            "-I" | "--head" => method = Some("HEAD".into()),
+            "--compressed" | "-i" | "-s" | "-S" | "-L" | "-v" | "--verbose" | "-4" | "-6"
+            | "-#" | "--progress-bar" | "-N" | "--no-buffer" | "-g" | "--globoff" => {}
             arg if arg.starts_with('-') => {
-                // unknown flag with value: skip next if present-ish; safest to keep going
+                return Err(format!("The cURL option {arg} is not supported. Nothing was imported. Remove it or configure the request manually."));
             }
             _ => {
                 if url.is_none() {
@@ -202,11 +234,43 @@ pub fn parse_curl(input: &str) -> Result<Request, String> {
             params: Vec::new(),
             body,
             auth: None,
-            auth_config: None,
+            auth_config,
         },
         mcp_schema: None,
         path: String::new(),
         rel_path: String::new(),
         id: String::new(),
+        revision: String::new(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn preserves_auth_and_cookie_and_reports_unsupported_options() {
+        let request =
+            parse_curl("curl https://example.test/ -u 'name:password' -b 'session=secret'")
+                .unwrap();
+        let wire = crate::http::prepare(
+            &reqwest::Client::new(),
+            &request,
+            None,
+            None,
+            crate::http::RequestMode::Desktop,
+        )
+        .unwrap();
+        assert!(wire.headers()["authorization"]
+            .to_str()
+            .unwrap()
+            .starts_with("Basic "));
+        assert_eq!(wire.headers()["cookie"], "session=secret");
+        for command in [
+            "curl https://example.test/ -F file=@test.txt",
+            "curl https://example.test/ --proxy localhost:8080",
+            "curl https://example.test/ --insecure",
+        ] {
+            assert!(parse_curl(command).unwrap_err().contains("not supported"));
+        }
+    }
 }

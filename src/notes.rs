@@ -415,6 +415,7 @@ pub fn Notes() -> Element {
                                 "aria-hidden": "true",
                                 path { d: "m8 7-5 5 5 5m8-10 5 5-5 5m-3-14-2 18" }
                             }
+                            span { "APIs" }
                         }
                         button {
                             class: "settings-button",

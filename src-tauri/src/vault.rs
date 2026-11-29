@@ -25,7 +25,6 @@
 //! - `vault_lock` clears both fields, forcing re-prompt on next read.
 
 use age::secrecy::SecretString;
-use directories::BaseDirs;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
@@ -41,6 +40,7 @@ pub struct VaultData {
 pub struct VaultState {
     pub password: Mutex<Option<SecretString>>,
     pub cache: Mutex<Option<VaultData>>,
+    pub last_used: std::sync::atomic::AtomicU64,
 }
 
 impl Default for VaultState {
@@ -48,13 +48,15 @@ impl Default for VaultState {
         Self {
             password: Mutex::new(None),
             cache: Mutex::new(None),
+            last_used: std::sync::atomic::AtomicU64::new(crate::http::now_ms()),
         }
     }
 }
 
 fn vault_path() -> Result<PathBuf, String> {
-    let bd = BaseDirs::new().ok_or_else(|| "no base dirs".to_string())?;
-    let dir = bd.config_dir().join("hitr");
+    let dir = crate::config_path()
+        .and_then(|path| path.parent().map(|path| path.to_path_buf()))
+        .ok_or("Could not find credential storage.")?;
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     Ok(dir.join("vault.age"))
 }
@@ -176,11 +178,6 @@ pub fn rename_env_in(data: &mut VaultData, old_env: &str, new_env: &str) {
             data.secrets.insert(format!("{}{}", new_prefix, suffix), v);
         }
     }
-}
-
-pub fn delete_env_in(data: &mut VaultData, env: &str) {
-    let prefix = format!("{}/", env);
-    data.secrets.retain(|k, _| !k.starts_with(&prefix));
 }
 
 #[cfg(test)]

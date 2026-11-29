@@ -101,6 +101,8 @@ pub struct Request {
     pub rel_path: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub id: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub revision: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -120,6 +122,8 @@ pub struct Env {
 
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub path: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub revision: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -127,4 +131,6 @@ pub struct Collection {
     pub root: String,
     pub requests: Vec<Request>,
     pub envs: Vec<Env>,
+    #[serde(default)]
+    pub warnings: Vec<String>,
 }

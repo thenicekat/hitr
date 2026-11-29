@@ -215,6 +215,9 @@ impl Broker {
         if self.vault.password.lock().unwrap().is_none() {
             return Err(LOCKED);
         }
+        self.vault
+            .last_used
+            .store(crate::http::now_ms(), std::sync::atomic::Ordering::Relaxed);
         Ok(())
     }
 

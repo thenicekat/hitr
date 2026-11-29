@@ -71,6 +71,7 @@ pub struct Request {
     pub path: String,
     pub rel_path: String,
     pub id: String,
+    pub revision: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -87,6 +88,7 @@ pub struct Env {
     pub name: String,
     pub variables: Vec<EnvVar>,
     pub path: String,
+    pub revision: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -95,6 +97,23 @@ pub struct Collection {
     pub root: String,
     pub requests: Vec<Request>,
     pub envs: Vec<Env>,
+    pub warnings: Vec<String>,
+}
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CollectionSession {
+    pub request: Option<String>,
+    pub environment: Option<String>,
+    pub draft: Option<Request>,
+}
+
+#[derive(Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct CollectionPreferences {
+    pub recent: Vec<String>,
+    pub sessions: std::collections::BTreeMap<String, CollectionSession>,
+    pub history_enabled: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -145,6 +164,12 @@ pub struct FiredResponse {
     pub body: String,
     pub is_json: bool,
     pub final_url: String,
+    pub sent_at: u64,
+    pub environment: String,
+    pub method: String,
+    pub request_url: String,
+    pub body_note: Option<String>,
+    pub warning: Option<String>,
 }
 
 #[derive(Clone, Deserialize)]

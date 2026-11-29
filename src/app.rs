@@ -58,20 +58,13 @@ fn split_url_and_params(url: &str) -> (String, Vec<KV>) {
     let base = url[..q_pos].to_string();
     let query = &url[q_pos + 1..];
     let mut out = Vec::new();
-    for pair in query.split('&') {
-        if pair.is_empty() {
-            continue;
-        }
-        let (name, value) = match pair.find('=') {
-            Some(eq) => (pair[..eq].to_string(), pair[eq + 1..].to_string()),
-            None => (pair.to_string(), String::new()),
-        };
+    for (name, value) in url::form_urlencoded::parse(query.as_bytes()) {
         out.push(KV {
-            name,
-            value,
+            name: name.into_owned(),
+            value: value.into_owned(),
             kind: Some("query".into()),
-            description: None,
             enabled: Some(true),
+            ..Default::default()
         });
     }
     (base, out)
@@ -160,8 +153,17 @@ fn copy_to_clipboard(text: &str) {
 fn install_shortcuts(fire: Callback<()>) {
     let Some(win) = web_sys::window() else { return };
     let Some(doc) = win.document() else { return };
+    let shortcut_document = doc.clone();
     let cb = Closure::<dyn FnMut(web_sys::KeyboardEvent)>::new(move |e: web_sys::KeyboardEvent| {
         let mod_key = e.meta_key() || e.ctrl_key();
+        if shortcut_document
+            .query_selector(".modal-bg")
+            .ok()
+            .flatten()
+            .is_some()
+        {
+            return;
+        }
         if !mod_key {
             return;
         }
@@ -241,559 +243,585 @@ fn install_input_attrs() {
 
 static THEME: Asset = asset!("/assets/theme.css");
 static CSS: Asset = asset!("/assets/styles.css");
+static WORKSPACE_CSS: Asset = asset!("/assets/workspace.css");
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Modal {
     None,
+    ManageEnvs,
     NewEnv,
     EditEnv,
-    NewRequest,
     ImportCurl,
     ImportOpenApi,
 }
 
+#[derive(Clone, PartialEq)]
+struct RequestListItem {
+    id: String,
+    name: String,
+    method: String,
+    rel_path: String,
+}
+
+fn empty_request() -> Request {
+    Request {
+        info: Info {
+            name: "Untitled request".into(),
+            kind: "http".into(),
+            ..Default::default()
+        },
+        http: HttpSpec {
+            method: "GET".into(),
+            ..Default::default()
+        },
+        ..Default::default()
+    }
+}
+fn request_key(req: &Request) -> String {
+    if req.id.is_empty() {
+        "draft".into()
+    } else {
+        req.id.clone()
+    }
+}
+fn format_time(time: u64) -> String {
+    if time == 0 {
+        return "Earlier response".into();
+    }
+    let date = js_sys::Date::new(&wasm_bindgen::JsValue::from_f64(time as f64));
+    format!(
+        "{}",
+        date.to_locale_string("default", &js_sys::Object::new())
+    )
+}
+
 pub fn App() -> Element {
     let mut collection = use_signal(Collection::default);
+    let mut preferences = use_signal(CollectionPreferences::default);
     let mut selected_env = use_signal(|| None::<String>);
     let mut selected_req = use_signal(|| None::<String>);
+    let mut draft = use_signal(empty_request);
+    let mut scratch = use_signal(empty_request);
+    let mut last_saved = use_signal(|| None::<Request>);
+    let mut failed_save = use_signal(|| None::<Request>);
+    let mut saving = use_signal(|| false);
+    let mut navigating = use_signal(|| false);
+    let mut ready = use_signal(|| false);
     let mut filter = use_signal(String::new);
+    let mut visible_count = use_signal(|| 300usize);
     let mut response = use_signal(|| None::<FiredResponse>);
-    let mut firing = use_signal(|| false);
+    let mut history = use_signal(Vec::<FiredResponse>::new);
+    let mut response_view = use_signal(|| "draft".to_string());
+    let mut running = use_signal(std::collections::HashMap::<String, String>::new);
     let mut error = use_signal(|| None::<String>);
-    let mut modal = use_signal(|| Modal::None);
-    let mut vault_locked = use_signal(|| true);
-    let mut changing_theme = use_signal(|| false);
-    let mut mcp_help_open = use_signal(|| false);
-    let close_mcp_help = move |_| {
-        mcp_help_open.set(false);
-        let id = "mcp-help-toolbar";
-        if let Some(button) = web_sys::window()
-            .and_then(|window| window.document())
-            .and_then(|document| document.get_element_by_id(id))
-            .and_then(|element| element.dyn_into::<web_sys::HtmlElement>().ok())
-        {
-            let _ = button.focus();
-        }
-    };
-    let mut root = use_signal(String::new);
-    let mut vault_exists = use_signal(|| true);
-    let mut editing_root = use_signal(|| false);
-    let mut root_input = use_signal(String::new);
+    let mut save_error = use_signal(|| None::<String>);
     let mut toast = use_signal(|| None::<String>);
+    let mut modal = use_signal(|| Modal::None);
+    let mut editing_env = use_signal(|| None::<Env>);
+    let mut vault_locked = use_signal(|| true);
+    let mut vault_exists = use_signal(|| false);
+    let mut unlocking = use_signal(|| false);
+    let mut settings = use_signal(|| false);
+    let mut collection_menu = use_signal(|| false);
+    let mut mcp_help_open = use_signal(|| false);
 
-    let load_all = use_callback(move |()| {
-        spawn(async move {
-            match api::vault_status().await {
-                Ok(s) => {
-                    vault_locked.set(!s.unlocked);
-                    vault_exists.set(s.exists);
-                }
-                Err(e) => error.set(Some(format!("vault_status: {}", e))),
-            }
-            match api::get_root().await {
-                Ok(r) => root.set(r),
-                Err(e) => error.set(Some(format!("get_root: {}", e))),
-            }
-            match api::load().await {
-                Ok(c) => {
-                    if selected_env.peek().is_none()
-                        && let Some(first) = c.envs.first()
-                    {
-                        selected_env.set(Some(first.name.clone()));
+    let load_all =
+        use_callback(move |()| {
+            spawn(async move {
+                match api::load().await {
+                    Ok(c) => {
+                        if !*ready.peek() {
+                            if let Ok(prefs) = api::collection_preferences().await {
+                                if let Some(session) = prefs.sessions.get(&c.root) {
+                                    selected_env.set(
+                                        session.environment.clone().filter(|name| {
+                                            c.envs.iter().any(|env| &env.name == name)
+                                        }),
+                                    );
+                                    if let Some(saved_draft) = &session.draft {
+                                        scratch.set(saved_draft.clone());
+                                    }
+                                    selected_req.set(
+                                        session.request.clone().filter(|id| {
+                                            c.requests.iter().any(|req| &req.id == id)
+                                        }),
+                                    );
+                                }
+                                preferences.set(prefs);
+                            }
+                            draft.set(scratch.peek().clone());
+                        }
+                        if selected_env
+                            .peek()
+                            .as_ref()
+                            .is_some_and(|name| !c.envs.iter().any(|env| &env.name == name))
+                        {
+                            selected_env.set(None);
+                        }
+                        collection.set(c);
+                        ready.set(true);
                     }
-                    collection.set(c);
-                    error.set(None);
+                    Err(message) => error.set(Some(message)),
                 }
-                Err(e) => error.set(Some(format!("load: {}", e))),
+                if let Ok(status) = api::vault_status().await {
+                    vault_locked.set(!status.unlocked);
+                    vault_exists.set(status.exists);
+                }
+            });
+        });
+
+    use_effect(move || {
+        let id = selected_req();
+        let _ready = ready();
+        if !_ready {
+            return;
+        }
+        let next = id.as_ref().and_then(|id| {
+            collection
+                .peek()
+                .requests
+                .iter()
+                .find(|req| &req.id == id)
+                .cloned()
+        });
+        if draft.peek().path.is_empty() {
+            scratch.set(draft.peek().clone());
+        }
+        let next = next.unwrap_or_else(|| scratch.peek().clone());
+        let keep_response = response.peek().is_some()
+            && *response_view.peek() == "draft"
+            && !next.id.is_empty()
+            && draft.peek().id == next.id;
+        response_view.set(request_key(&next));
+        last_saved.set(if next.path.is_empty() {
+            None
+        } else {
+            Some(next.clone())
+        });
+        failed_save.set(None);
+        save_error.set(None);
+        draft.set(next);
+        error.set(None);
+        if !keep_response {
+            response.set(None);
+        }
+        history.set(Vec::new());
+        if let Some(id) = id {
+            spawn(async move {
+                match api::load_history(&id).await {
+                    Ok(items) if selected_req.peek().as_ref() == Some(&id) => {
+                        if !keep_response {
+                            response.set(items.first().cloned());
+                        }
+                        history.set(items);
+                    }
+                    Err(message) => error.set(Some(format!("Could not load history: {message}"))),
+                    _ => {}
+                }
+            });
+        }
+    });
+
+    let keep_saved = use_callback(move |saved: Request| {
+        let mut c = collection.write();
+        if let Some(req) = c.requests.iter_mut().find(|req| req.id == saved.id) {
+            *req = saved.clone();
+        } else {
+            c.requests.push(saved.clone());
+        }
+        c.requests.sort_by_key(|req| req.info.name.to_lowercase());
+    });
+
+    let save = use_callback(move |()| {
+        if *saving.peek() {
+            return;
+        }
+        let snapshot = draft.peek().clone();
+        saving.set(true);
+        save_error.set(None);
+        spawn(async move {
+            match api::save_request(&snapshot).await {
+                Ok(saved) => {
+                    keep_saved.call(saved.clone());
+                    last_saved.set(Some(saved.clone()));
+                    failed_save.set(None);
+                    if *draft.peek() == snapshot {
+                        draft.set(saved.clone());
+                    } else if draft.peek().id == snapshot.id {
+                        draft.write().revision = saved.revision.clone();
+                    }
+                    if snapshot.path.is_empty() {
+                        scratch.set(empty_request());
+                        selected_req.set(Some(saved.id));
+                    }
+                }
+                Err(message) => {
+                    failed_save.set(Some(snapshot));
+                    save_error.set(Some(message));
+                }
+            }
+            saving.set(false);
+        });
+    });
+
+    // Finish saving an edited request before navigation can replace its editor state.
+    let navigate = use_callback(move |id: Option<String>| {
+        if *navigating.peek() {
+            return;
+        }
+        navigating.set(true);
+        spawn(async move {
+            loop {
+                while *saving.peek() {
+                    gloo_timers::future::TimeoutFuture::new(20).await;
+                }
+                let snapshot = draft.peek().clone();
+                if snapshot.path.is_empty() || last_saved.peek().as_ref() == Some(&snapshot) {
+                    break;
+                }
+                save.call(());
+                while *saving.peek() {
+                    gloo_timers::future::TimeoutFuture::new(20).await;
+                }
+                if save_error.peek().is_some() {
+                    navigating.set(false);
+                    return;
+                }
+            }
+            selected_req.set(id);
+            navigating.set(false);
+        });
+    });
+
+    use_effect(move || {
+        let snapshot = draft();
+        let busy = saving();
+        let failed = failed_save();
+        if !ready()
+            || busy
+            || snapshot.path.is_empty()
+            || last_saved().as_ref() == Some(&snapshot)
+            || failed.as_ref() == Some(&snapshot)
+        {
+            return;
+        }
+        spawn(async move {
+            gloo_timers::future::TimeoutFuture::new(600).await;
+            if *draft.peek() == snapshot && !*saving.peek() {
+                save.call(());
             }
         });
     });
 
-    const RENDER_CAP: usize = 300;
-    let filtered_reqs = use_memo(move || {
-        let coll = collection.read();
-        let q = filter.read().to_lowercase();
-        let iter: Box<dyn Iterator<Item = &Request>> = if q.is_empty() {
-            Box::new(coll.requests.iter())
-        } else {
-            Box::new(coll.requests.iter().filter(move |r| {
-                r.info.name.to_lowercase().contains(&q)
-                    || r.http.url.to_lowercase().contains(&q)
-                    || r.rel_path.to_lowercase().contains(&q)
-                    || r.http.method.to_lowercase().contains(&q)
-            }))
-        };
-        iter.take(RENDER_CAP).cloned().collect::<Vec<_>>()
-    });
-    let total_reqs = use_memo(move || collection.read().requests.len());
-    let shown_reqs = use_memo(move || filtered_reqs.read().len());
-
-    // History for the currently-selected request. Reloaded from disk on
-    // selection change and after every fire; never in-memory-only.
-    let mut history = use_signal(Vec::<FiredResponse>::new);
     use_effect(move || {
-        let rid = selected_req.read().clone();
-        response.set(None);
+        let req = draft();
+        let environment = selected_env();
+        let request = selected_req();
+        if !ready()
+            || (req.path.is_empty()
+                && req.http.url.is_empty()
+                && request.is_none()
+                && environment.is_none())
+        {
+            return;
+        }
         spawn(async move {
-            let Some(rid) = rid else {
-                history.set(Vec::new());
+            gloo_timers::future::TimeoutFuture::new(800).await;
+            if *draft.peek() != req || *selected_env.peek() != environment {
                 return;
+            }
+            let unsaved = if req.path.is_empty() {
+                Some(req)
+            } else {
+                Some(scratch.peek().clone())
             };
-            let loaded = api::load_history(&rid).await;
-            if selected_req.peek().as_deref() == Some(rid.as_str()) {
-                history.set(loaded.unwrap_or_default());
+            if let Err(message) = api::save_collection_session(&CollectionSession {
+                request,
+                environment,
+                draft: unsaved,
+            })
+            .await
+            {
+                error.set(Some(format!(
+                    "Could not remember this workspace: {message}"
+                )));
             }
         });
     });
 
     let fire = use_callback(move |()| {
-        if *firing.peek() {
+        let snapshot = draft.peek().clone();
+        let key = request_key(&snapshot);
+        if running.peek().contains_key(&key) {
             return;
         }
-        let req_id = selected_req.read().clone();
-        let env_name = selected_env.read().clone();
-        let Some(req_id) = req_id else { return };
-        firing.set(true);
-        response.set(None);
+        let execution = format!("{}-{}", js_sys::Date::now(), js_sys::Math::random());
+        let env = selected_env.peek().clone();
+        running.write().insert(key.clone(), execution.clone());
         error.set(None);
         spawn(async move {
-            match api::fire_request(&req_id, env_name.as_deref()).await {
-                Ok(r) => {
-                    if selected_req.peek().as_deref() == Some(req_id.as_str()) {
-                        response.set(Some(r));
-                        if let Ok(h) = api::load_history(&req_id).await
-                            && selected_req.peek().as_deref() == Some(req_id.as_str())
+            let result = api::fire_request(&snapshot, env.as_deref(), &execution).await;
+            running.write().remove(&key);
+            if request_key(&draft.peek()) == key {
+                match result {
+                    Ok(result) => {
+                        response.set(Some(result));
+                        if !snapshot.id.is_empty()
+                            && let Ok(items) = api::load_history(&snapshot.id).await
                         {
-                            history.set(h);
+                            history.set(items);
                         }
                     }
-                }
-                Err(e) => {
-                    if selected_req.peek().as_deref() == Some(req_id.as_str()) {
-                        error.set(Some(format!("fire: {}", e)));
-                    }
+                    Err(message) => error.set(Some(message)),
                 }
             }
-            firing.set(false);
         });
     });
 
-    use_hook(|| {
+    use_hook(move || {
         document::eval(include_str!("../assets/theme.js"));
-        load_all.call(());
+        document::eval(include_str!("../assets/workspace.js"));
         install_input_attrs();
         install_shortcuts(fire);
-    });
-
-    // Auto-dismiss toast after 2s. Guards on Some so re-triggering a toast
-    // while one is showing resets the timer rather than double-clearing.
-    use_effect(move || {
-        if toast.read().is_some() {
-            spawn(async move {
-                gloo_timers::future::TimeoutFuture::new(2000).await;
-                toast.set(None);
+        load_all.call(());
+        document::eval(
+            r#"
+            document.addEventListener('keydown', event => {
+                if (document.querySelector('.modal-bg')) return;
+                if ((event.metaKey || event.ctrlKey) && ['n','k','s'].includes(event.key.toLowerCase())) {
+                    event.preventDefault();
+                    document.getElementById(({n:'new-request',k:'request-search',s:'save-request'})[event.key.toLowerCase()])?.click();
+                    if (event.key.toLowerCase()==='k') document.getElementById('request-search')?.focus();
+                }
             });
-        }
+            let lastActivity=0;
+            const touch=()=>{if(Date.now()-lastActivity>30000){lastActivity=Date.now();window.__TAURI__.core.invoke('touch_vault');}};
+            document.addEventListener('keydown',touch);document.addEventListener('pointerdown',touch);
+            window.__TAURI__.event.listen('vault-locked',()=>window.dispatchEvent(new Event('hitr-vault-locked')));
+        "#,
+        );
+        spawn(async move {
+            let mut events = document::eval(
+                "window.addEventListener('hitr-vault-locked',()=>dioxus.send(true));await new Promise(()=>{});",
+            );
+            while events.recv::<bool>().await.is_ok() {
+                vault_locked.set(true);
+            }
+        });
     });
 
-    let selected_req_obj = use_memo(move || {
-        let id = selected_req.read().clone()?;
+    let change_collection = use_callback(move |path: String| {
+        spawn(async move {
+            match api::set_root(&path).await {
+                Ok(()) => {
+                    ready.set(false);
+                    selected_req.set(None);
+                    selected_env.set(None);
+                    draft.set(empty_request());
+                    scratch.set(empty_request());
+                    collection_menu.set(false);
+                    load_all.call(());
+                }
+                Err(message) => error.set(Some(message)),
+            }
+        });
+    });
+    let after_import = move |_| {
+        modal.set(Modal::None);
+        let previous: std::collections::HashSet<_> = collection
+            .peek()
+            .requests
+            .iter()
+            .map(|req| req.id.clone())
+            .collect();
+        spawn(async move {
+            match api::load().await {
+                Ok(c) => {
+                    let added = c
+                        .requests
+                        .iter()
+                        .find(|req| !previous.contains(&req.id))
+                        .map(|req| req.id.clone());
+                    collection.set(c);
+                    if let Some(id) = added {
+                        navigate.call(Some(id));
+                    }
+                }
+                Err(message) => error.set(Some(message)),
+            }
+        });
+    };
+    let matching_requests = use_memo(move || {
+        let query = filter.read().to_lowercase();
         collection
             .read()
             .requests
             .iter()
-            .find(|r| r.id == id)
-            .cloned()
+            .filter(|req| {
+                let haystack = format!(
+                    "{} {} {} {}",
+                    req.info.name, req.http.url, req.rel_path, req.http.method
+                )
+                .to_lowercase();
+                query.split_whitespace().all(|word| haystack.contains(word))
+            })
+            .map(|req| RequestListItem {
+                id: req.id.clone(),
+                name: req.info.name.clone(),
+                method: req.http.method.clone(),
+                rel_path: req.rel_path.clone(),
+            })
+            .collect::<Vec<_>>()
     });
-
-    let selected_env_obj = use_memo(move || {
-        let name = selected_env.read().clone()?;
-        collection
-            .read()
-            .envs
-            .iter()
-            .find(|e| e.name == name)
-            .cloned()
-    });
+    let matches = matching_requests.read();
+    let key = request_key(&draft.read());
+    let execution = running.read().get(&key).cloned();
+    let root = collection.read().root.clone();
+    let title = std::path::Path::new(&root)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("My collection")
+        .to_string();
 
     rsx! {
         link { rel: "stylesheet", href: THEME }
         link { rel: "stylesheet", href: CSS }
-        div { class: "app",
-            // header
-            div { class: "topbar",
+        link { rel: "stylesheet", href: WORKSPACE_CSS }
+        div { class: "app consumer-app",
+            header { class: "topbar",
                 span { class: "brand", "hitr" }
-                button {
-                    class: "btn ghost",
-                    title: "Return to your note",
-                    onclick: move |_| {
-                        spawn(async move {
-                            if let Err(e) = api::open_notes_workspace().await {
-                                error.set(Some(format!("Couldn't open notes: {e}")));
-                            }
-                        });
-                    },
-                    "Back to notes"
-                }
-                if *editing_root.read() {
-                    input {
-                        class: "root-input",
-                        value: "{root_input}",
-                        oninput: move |e| root_input.set(e.value()),
-                        onkeydown: move |e| {
-                            if e.key() == Key::Enter {
-                                let p = root_input.read().clone();
-                                spawn(async move {
-                                    match api::set_root(&p).await {
-                                        Ok(_) => {
-                                            editing_root.set(false);
-                                            selected_env.set(None);
-                                            selected_req.set(None);
-                                            load_all.call(());
-                                        }
-                                        Err(err) => error.set(Some(format!("set_root: {}", err))),
-                                    }
-                                });
-                            } else if e.key() == Key::Escape {
-                                editing_root.set(false);
-                            }
-                        },
-                    }
-                    button {
-                        class: "btn small",
-                        title: "browse for folder",
-                        onclick: move |_| {
-                            spawn(async move {
-                                if let Ok(Some(picked)) = api::pick_folder().await {
-                                    match api::set_root(&picked).await {
-                                        Ok(_) => {
-                                            editing_root.set(false);
-                                            selected_env.set(None);
-                                            selected_req.set(None);
-                                            load_all.call(());
-                                        }
-                                        Err(err) => error.set(Some(format!("set_root: {}", err))),
-                                    }
-                                }
-                            });
-                        },
-                        "browse"
-                    }
-                    button { class: "btn small", onclick: move |_| editing_root.set(false), "cancel" }
-                } else {
-                    span { class: "root",
-                        onclick: move |_| { root_input.set(root.read().clone()); editing_root.set(true); },
-                        title: "click to change",
-                        "root: {root}"
-                    }
-                }
+                button { class: "btn ghost", title: "Return to notes, tasks, and reminders", onclick: move |_| { spawn(async move { if let Err(message) = api::open_notes_workspace().await { error.set(Some(message)); } }); }, "Notes" }
+                span { class: "workspace-name", "APIs" }
                 span { class: "sep" }
-                if let Some(e) = error.read().as_ref() {
-                    span { class: "error", "{e}" }
-                }
-                button {
-                    class: "btn icon ghost theme-toggle", title: "Switch between light and dark appearance", aria_label: "Switch between light and dark appearance", disabled: changing_theme(),
-                    onclick: move |_| { spawn(async move {
-                        changing_theme.set(true);
-                        match api::load_notes_preferences().await {
-                            Ok(mut preferences) => {
-                                preferences.dark = !preferences.dark;
-                                if let Err(e) = api::save_notes_preferences(&preferences).await { error.set(Some(e)); }
-                            }
-                            Err(e) => error.set(Some(e)),
-                        }
-                        changing_theme.set(false);
-                    }); },
-                    span { class: "theme-to-dark", aria_hidden: "true", "☾" }
-                    span { class: "theme-to-light", aria_hidden: "true", "☀︎" }
-                }
-                if !*vault_locked.read() {
-                    button {
-                        id: "mcp-help-toolbar",
-                        class: "btn ghost",
-                        aria_expanded: *mcp_help_open.read(),
-                        aria_controls: "mcp-help",
-                        onclick: move |_| mcp_help_open.toggle(),
-                        "MCP"
-                    }
-                    button {
-                        class: "btn icon ghost",
-                        title: "lock vault",
-                        onclick: move |_| {
-                            spawn(async move {
-                                let _ = api::vault_lock().await;
-                                vault_locked.set(true);
-                            });
-                        },
-                        "🔒"
-                    }
-                }
-                button {
-                    class: "btn icon ghost",
-                    title: "reload collection",
-                    onclick: move |_| load_all.call(()),
-                    "↻"
+                button { class: "btn ghost", aria_expanded: settings(), onclick: move |_| settings.toggle(), "Settings" }
+            }
+            if let Some(message) = error() { div { class: "workspace-message error", role: "alert", span { "{message}" } button { class: "btn ghost", onclick: move |_| error.set(None), "Dismiss" } } }
+            if let Some(message) = save_error() { div { class: "workspace-message error", role: "alert", span { "{message}" } button { class: "btn ghost", onclick: move |_| { failed_save.set(None); save.call(()); }, "Retry save" } button { class: "btn ghost", onclick: move |_| unlocking.set(true), "Unlock credentials" }
+                button { class: "btn ghost", onclick: move |_| { let mut copy = draft(); copy.path.clear(); copy.id.clear(); copy.rel_path.clear(); copy.revision.clear(); copy.info.name = format!("{} copy", copy.info.name); scratch.set(copy); navigate.call(None); }, "Keep draft as new" } } }
+            if !collection.read().warnings.is_empty() {
+                details { class: "collection-warnings", summary { "{collection.read().warnings.len()} collection files need attention" }
+                    for warning in collection.read().warnings.iter() { p { "{warning}" } }
+                    button { class: "btn", onclick: move |_| load_all.call(()), "Reload collection" }
                 }
             }
-
             div { class: "main",
-                // envs pane
-                div { class: "pane envs",
-                    div { class: "pane-hdr",
-                        span { "Environments" }
-                        if let Some(env) = selected_env_obj.read().as_ref() {
-                            button { class: "btn icon", title: "edit env",
-                                onclick: move |_| modal.set(Modal::EditEnv), "✎" }
-                            {
-                                let e = env.clone();
-                                rsx! {
-                                    button { class: "btn icon danger", title: "delete env",
-                                        onclick: move |_| {
-                                            let e = e.clone();
-                                            spawn(async move {
-                                                if let Err(err) = api::delete_env(&e).await {
-                                                    error.set(Some(format!("delete_env: {}", err)));
-                                                    return;
-                                                }
-                                                selected_env.set(None);
-                                                load_all.call(());
-                                            });
-                                        },
-                                        "🗑"
-                                    }
-                                }
-                            }
-                        }
-                        button { class: "btn icon", title: "New environment", aria_label: "New environment", onclick: move |_| modal.set(Modal::NewEnv), "+" }
-                    }
-                    div { class: "list",
-                        if collection.read().envs.is_empty() {
-                            div { class: "list-empty", "No environments yet. Use + to add one." }
-                        }
-                        for env in collection.read().envs.iter() {
-                            {
-                                let name = env.name.clone();
-                                let selected = selected_env.read().as_deref() == Some(&name);
-                                let n2 = name.clone();
-                                let edit_name = name.clone();
-                                rsx! {
-                                    div {
-                                        key: "{name}",
-                                        class: if selected { "row selected" } else { "row" },
-                                        onclick: move |_| selected_env.set(Some(n2.clone())),
-                                        ondoubleclick: move |_| {
-                                            selected_env.set(Some(edit_name.clone()));
-                                            modal.set(Modal::EditEnv);
-                                        },
-                                        span { class: "row-title", "{name}" }
-                                        span { class: "row-meta", "{env.variables.len()} vars" }
-                                    }
-                                }
+                aside { class: "pane requests", aria_label: "Saved requests",
+                    div { class: "collection-selector",
+                        button { class: "btn collection-name", title: "Choose a collection", aria_expanded: collection_menu(), onclick: move |_| collection_menu.toggle(), "{title}" span { aria_hidden: "true", "⌄" } }
+                        if collection_menu() {
+                            div { class: "collection-popover",
+                                button { class: "btn ghost", onclick: move |_| { spawn(async move { match api::pick_folder().await { Ok(Some(path)) => change_collection.call(path), Err(message) => error.set(Some(message)), _ => {} } }); }, "Open collection folder…" }
+                                for path in preferences.read().recent.clone() { button { class: "btn ghost recent-collection", title: "{path}", onclick: { let path = path.clone(); move |_| change_collection.call(path.clone()) }, "{std::path::Path::new(&path).file_name().unwrap_or_default().to_string_lossy()}" } }
+                                button { class: "btn ghost", onclick: move |_| { spawn(async move { if let Err(message) = api::reveal_collection().await { error.set(Some(message)); } }); }, "Show in Finder" }
                             }
                         }
                     }
+                    div { class: "request-tools",
+                        input { id: "request-search", class: "search", placeholder: "Find a request…", aria_label: "Find a request", value: "{filter}", oninput: move |event| { filter.set(event.value()); visible_count.set(300); } }
+                        button { id: "new-request", class: "btn", title: "New request (⌘N)", disabled: navigating(), onclick: move |_| navigate.call(None), "+ New" }
+                        details { class: "import-menu", summary { "Import" }
+                            button { class: "btn ghost", onclick: move |_| modal.set(Modal::ImportCurl), "cURL command…" }
+                            button { class: "btn ghost", onclick: move |_| modal.set(Modal::ImportOpenApi), "OpenAPI file…" }
+                        }
+                    }
+                    div { class: "list", role: "list", aria_label: "Requests",
+                        button { class: if selected_req().is_none() { "draft-row selected" } else { "draft-row" }, disabled: navigating(), onclick: move |_| navigate.call(None), span { "Untitled draft" } small { "Local to this Mac" } }
+                        for req in matches.iter().take(visible_count()) {
+                            ReqRow { key: "{req.id}", id: req.id.clone(), method: req.method.clone(), name: req.name.clone(), rel_path: req.rel_path.clone(), selected: selected_req().as_deref() == Some(&req.id), disabled: navigating(), on_select: move |id| navigate.call(Some(id)) }
+                        }
+                        if matches.is_empty() { div { class: "list-empty", if filter().is_empty() { "Save a request to keep it here. You can start with a URL or import cURL." } else { "No matching requests. Try a name, method, or URL." } } }
+                        if matches.len() > visible_count() { button { class: "btn load-more", onclick: move |_| visible_count += 300, "Show more requests" } }
+                    }
+                    footer { class: "collection-footer", "{collection.read().requests.len()} saved requests" }
                 }
-
-                // requests pane
-                div { class: "pane requests",
-                    div { class: "pane-hdr",
-                        input {
-                            class: "search",
-                            placeholder: "Search {total_reqs} requests…",
-                            aria_label: "Search requests",
-                            value: "{filter}",
-                            oninput: move |e| filter.set(e.value()),
-                        }
-                        span { class: "muted small",
-                            if *shown_reqs.read() < *total_reqs.read() {
-                                "{shown_reqs}/{total_reqs}"
-                            } else {
-                                "{total_reqs}"
-                            }
-                        }
-                        button { class: "btn small", onclick: move |_| modal.set(Modal::ImportCurl), "Import cURL" }
-                        button { class: "btn small", onclick: move |_| modal.set(Modal::ImportOpenApi), "Import OpenAPI" }
-                        button { class: "btn icon", title: "New request", aria_label: "New request", onclick: move |_| modal.set(Modal::NewRequest), "+" }
+                main { class: "pane response",
+                    RequestEditor {
+                        draft, saving: saving(), saved: last_saved.read().as_ref() == Some(&*draft.read()),
+                        firing: execution.is_some(), on_fire: move |_| fire.call(()), on_save: move |_| save.call(()),
+                        on_cancel: move |_| { if let Some(id) = execution.clone() { spawn(async move { if let Err(message) = api::cancel_request(&id).await { error.set(Some(message)); } }); } },
+                        envs: collection.read().envs.clone(), selected_env,
+                        on_manage_env: move |_| modal.set(Modal::ManageEnvs),
+                        on_toast: move |message| toast.set(Some(message)),
+                        on_error: move |message| error.set(Some(message)),
+                        on_duplicate: move |_| { let mut copy = draft(); copy.id.clear(); copy.path.clear(); copy.rel_path.clear(); copy.revision.clear(); copy.info.name = format!("{} copy", copy.info.name); scratch.set(copy); navigate.call(None); },
+                        on_delete: move |_| { let req = draft(); spawn(async move { match api::delete_request(&req).await { Ok(()) => { selected_req.set(None); load_all.call(()); toast.set(Some("Request moved to deleted files. Restore it from Settings.".into())); }, Err(message) => error.set(Some(message)) } }); },
                     }
-                    div { class: "list",
-                        if *shown_reqs.read() == 0 {
-                            div { class: "list-empty", "No requests to show. Create one or import a collection." }
-                        }
-                        {
-                            let sel = selected_req.read().clone();
-                            let reqs = filtered_reqs.read();
-                            rsx! {
-                                for req in reqs.iter() {
-                                    ReqRow {
-                                        key: "{req.id}",
-                                        id: req.id.clone(),
-                                        method: req.http.method.clone(),
-                                        name: req.info.name.clone(),
-                                        rel_path: req.rel_path.clone(),
-                                        selected: sel.as_deref() == Some(&req.id),
-                                        selected_req,
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // request editor + response pane
-                div { class: "pane response",
-                    if let Some(r) = selected_req_obj.read().as_ref() {
-                        RequestEditor {
-                            key: "{r.id}",
-                            req: r.clone(),
-                            firing: *firing.read(),
-                            current_env_name: selected_env.read().clone(),
-                            on_fire: move |_| fire.call(()),
-                            on_saved: move |_| load_all.call(()),
-                            on_toast: move |msg: String| toast.set(Some(msg)),
-                        }
-                    } else {
-                        div { class: "pane-hdr",
-                            span { class: "muted", "Request" }
-                        }
-                    }
+                    div { id: "response-divider", class: "workspace-divider", role: "separator", tabindex: "0", aria_label: "Resize request and response", aria_orientation: "horizontal" }
                     div { class: "response-body",
-                        if let Some(resp) = response.read().as_ref() {
+                        div { class: "response-heading",
+                            strong { "Response" }
+                            details { class: "history-menu", summary { "History ({history.read().len()})" }
+                                if history.read().is_empty() { p { class: "muted", "Saved requests keep their last 20 responses on this Mac." } }
+                                for item in history() {
+                                    button { class: "history-entry", onclick: { let item = item.clone(); move |_| response.set(Some(item.clone())) },
+                                        span { "{item.status} · {item.environment}" } small { "{format_time(item.sent_at)} · {item.latency_ms} ms" }
+                                    }
+                                }
+                                if !history.read().is_empty() { button { class: "btn ghost", onclick: move |_| { if let Some(id) = selected_req() { spawn(async move { match api::clear_history(&id).await { Ok(()) => history.set(Vec::new()), Err(message) => error.set(Some(message)) } }); } }, "Clear this history" } }
+                            }
+                        }
+                        if let Some(resp) = response() {
                             div { class: "resp-status",
                                 span { class: "status-code s{resp.status / 100}xx", "{resp.status} {resp.status_text}" }
                                 span { class: "latency", "{resp.latency_ms} ms" }
-                                span { class: "final-url muted", "{resp.final_url}" }
-                                {
-                                    let body = resp.body.clone();
-                                    rsx! {
-                                        button {
-                                            class: "btn icon",
-                                            title: "copy response body",
-                                            onclick: move |_| {
-                                                copy_to_clipboard(&body);
-                                                toast.set(Some("response copied".into()));
-                                            },
-                                            "📋"
-                                        }
-                                    }
-                                }
+                                span { class: "response-context", "{resp.environment} · {format_time(resp.sent_at)}" }
+                                button { class: "btn ghost", onclick: move |_| { let body = response.peek().as_ref().map(|resp| resp.body.clone()).unwrap_or_default(); copy_to_clipboard(&body); toast.set(Some("Response copied".into())); }, "Copy body" }
                             }
-                            {
-                                let hist = history.read().clone();
-                                if hist.len() > 1 {
-                                    let rid_for_clear = selected_req.read().clone();
-                                    rsx! {
-                                        details { class: "headers",
-                                            summary { "history ({hist.len()})" }
-                                            if let Some(rid) = rid_for_clear {
-                                                button {
-                                                    class: "btn small ghost",
-                                                    onclick: move |_| {
-                                                        let rid = rid.clone();
-                                                        spawn(async move {
-                                                            if api::clear_history(&rid).await.is_ok() {
-                                                                history.set(Vec::new());
-                                                            }
-                                                        });
-                                                    },
-                                                    "clear"
-                                                }
-                                            }
-                                            for (i, h) in hist.iter().enumerate() {
-                                                {
-                                                    let h_clone = h.clone();
-                                                    rsx! {
-                                                        div { class: "hdr history-row", key: "{i}",
-                                                            onclick: move |_| response.set(Some(h_clone.clone())),
-                                                            span { class: "hdr-k", "#{i} · {h.status} {h.status_text}" }
-                                                            span { class: "hdr-v", "{h.latency_ms} ms" }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                } else { rsx! {} }
-                            }
-                            details { class: "headers",
-                                summary { "headers ({resp.headers.len()})" }
-                                for (k, v) in resp.headers.iter() {
-                                    div { class: "hdr", key: "{k}",
-                                        span { class: "hdr-k", "{k}" }
-                                        span { class: "hdr-v", "{v}" }
-                                    }
-                                }
-                            }
-                            if resp.is_json {
-                                JsonTree { text: resp.body.clone() }
-                            } else {
-                                pre { class: "body-json", "{resp.body}" }
-                            }
+                            div { class: "response-destination", "{resp.method} {resp.request_url}" }
+                            if let Some(note) = resp.body_note { p { class: "response-note", role: "status", "{note}" } }
+                            if let Some(warning) = resp.warning { p { class: "error", role: "alert", "{warning}" } }
+                            details { class: "headers", summary { "Headers ({resp.headers.len()})" } for (name,value) in resp.headers { div { class: "hdr", span { class: "hdr-k", "{name}" } span { class: "hdr-v", "{value}" } } } }
+                            if resp.is_json { JsonTree { text: resp.body } } else { pre { class: "body-json", "{resp.body}" } }
                         } else {
                             div { class: "empty-state",
-                                strong { "Your response will appear here" }
-                                span { "Select a request and send it to see the status, headers, and body." }
+                                if draft.read().http.url.trim().is_empty() {
+                                    strong { "Start with an address" } span { "Paste a URL or cURL command above, then send your request. No environment or account needed." }
+                                    button { class: "btn", onclick: move |_| { draft.write().http.url = "https://httpbin.org/get".into(); }, "Try an example" }
+                                } else { strong { "Ready to send" } span { "Send this request to inspect its response. Previous responses are available in History." } }
                             }
                         }
                     }
                 }
             }
-
-            // modals
-            match *modal.read() {
+            if settings() {
+                div { class: "modal-bg", div { class: "modal workspace-settings", role: "dialog", aria_modal: "true", aria_label: "Settings",
+                    h3 { "Settings" }
+                    p { "Notes, tasks, and reminders remain available from the floating icon. Hitr opens there on launch." }
+                    button { class: "btn", onclick: move |_| { settings.set(false); spawn(async move { if let Err(message) = api::open_notes_workspace().await { error.set(Some(message)); } }); }, "Open notes" }
+                    h4 { "Credentials" }
+                    p { "Saved credentials are encrypted on this Mac. They lock after 15 minutes without activity. Public requests work while locked." }
+                    button { class: "btn", onclick: move |_| { if vault_locked() { unlocking.set(true); settings.set(false); } else { spawn(async move { if api::vault_lock().await.is_ok() { vault_locked.set(true); } }); } }, if vault_locked() { "Unlock credentials…" } else { "Lock credentials" } }
+                    h4 { "Local data" }
+                    label { class: "setting-check", input { r#type: "checkbox", checked: preferences().history_enabled, onchange: move |event| { let enabled = event.checked(); spawn(async move { match api::set_history_enabled(enabled).await { Ok(()) => preferences.write().history_enabled = enabled, Err(message) => error.set(Some(message)) } }); } } "Keep response history" }
+                    p { "History keeps 20 responses per saved request. Known credentials are redacted; other API data may be sensitive. History files are not encrypted." }
+                    button { class: "btn", onclick: move |_| { spawn(async move { match api::export_backup().await { Ok(Some(_)) => toast.set(Some("Backup exported. Credentials and response history are excluded.".into())), Err(message) => error.set(Some(message)), _ => {} } }); }, "Export collection and notes…" }
+                    button { class: "btn", onclick: move |_| { spawn(async move { match api::restore_deleted_file().await { Ok(_) => { load_all.call(()); toast.set(Some("Deleted file restored".into())); }, Err(message) => error.set(Some(message)) } }); }, "Restore last deleted file" }
+                    button { class: "btn", onclick: move |_| load_all.call(()), "Reload collection" }
+                    h4 { "Appearance" }
+                    button { class: "btn", onclick: move |_| { spawn(async move { if let Ok(mut prefs) = api::load_notes_preferences().await { prefs.dark = !prefs.dark; if let Err(message) = api::save_notes_preferences(&prefs).await { error.set(Some(message)); } } }); }, "Switch light / dark" }
+                    h4 { "Integrations" }
+                    button { id: "mcp-help-toolbar", class: "btn", onclick: move |_| { settings.set(false); mcp_help_open.set(true); }, "Agent access (MCP)…" }
+                    p { class: "muted", "Keyboard: ⌘N draft · ⌘K find · ⌘Enter send · ⌘S save · Esc close dialog" }
+                    div { class: "modal-actions", button { class: "btn primary", onclick: move |_| settings.set(false), "Done" } }
+                } }
+            }
+            match modal() {
                 Modal::None => rsx! {},
-                Modal::NewEnv => rsx! { NewEnvModal { on_close: move |_| { modal.set(Modal::None); load_all.call(()); }, envs: collection.read().envs.clone() } },
-                Modal::EditEnv => {
-                    let env = selected_env_obj.read().clone();
-                    rsx! {
-                        if let Some(env) = env {
-                            EditEnvModal { env, on_close: move |_| { modal.set(Modal::None); load_all.call(()); } }
-                        }
-                    }
-                }
-                Modal::NewRequest => {
-                    let default_folder = selected_req_obj.read().as_ref().and_then(|r| {
-                        std::path::Path::new(&r.rel_path).parent().and_then(|p| p.to_str()).map(String::from)
-                    }).unwrap_or_default();
-                    rsx! {
-                        NewRequestModal { default_folder, on_close: move |_| { modal.set(Modal::None); load_all.call(()); } }
-                    }
-                }
-                Modal::ImportOpenApi => rsx! {
-                    ImportOpenApiModal { on_close: move |_| { modal.set(Modal::None); load_all.call(()); }, on_toast: move |msg: String| toast.set(Some(msg)) }
-                },
-                Modal::ImportCurl => {
-                    let default_folder = selected_req_obj.read().as_ref().and_then(|r| {
-                        std::path::Path::new(&r.rel_path).parent().and_then(|p| p.to_str()).map(String::from)
-                    }).unwrap_or_default();
-                    rsx! {
-                        ImportCurlModal { default_folder, on_close: move |_| { modal.set(Modal::None); load_all.call(()); } }
-                    }
-                }
+                Modal::ManageEnvs => rsx! { EnvironmentManager { envs: collection.read().envs.clone(), active: selected_env(), on_edit: move |env| { editing_env.set(Some(env)); modal.set(Modal::EditEnv); }, on_new: move |_| modal.set(Modal::NewEnv), on_close: move |_| modal.set(Modal::None) } },
+                Modal::NewEnv => rsx! { NewEnvModal { envs: collection.read().envs.clone(), on_close: move |_| { modal.set(Modal::ManageEnvs); load_all.call(()); } } },
+                Modal::EditEnv => rsx! { if let Some(env) = editing_env() { EditEnvModal { env, vault_locked, on_unlock: move |_| unlocking.set(true), on_close: move |_| { modal.set(Modal::ManageEnvs); load_all.call(()); } } } },
+                Modal::ImportCurl => rsx! { ImportCurlModal { default_folder: String::new(), on_unlock: move |_| unlocking.set(true), on_close: after_import } },
+                Modal::ImportOpenApi => rsx! { ImportOpenApiModal { on_unlock: move |_| unlocking.set(true), on_close: after_import, on_toast: move |message| toast.set(Some(message)) } },
             }
-
-            if *vault_locked.read() {
-                UnlockModal {
-                    exists: *vault_exists.read(),
-                    on_unlocked: move |_| {
-                        vault_locked.set(false);
-                        vault_exists.set(true);
-                    },
-                }
-            }
-
-            if *mcp_help_open.read() {
-                McpHelpPanel { on_close: close_mcp_help, vault_locked: *vault_locked.read(), envs: collection.read().envs.clone() }
-            }
-
-            if let Some(msg) = toast.read().as_ref() {
-                div { class: "toast", "{msg}" }
-            }
+            if unlocking() { UnlockModal { exists: vault_exists(), on_unlocked: move |_| { vault_locked.set(false); vault_exists.set(true); unlocking.set(false); failed_save.set(None); }, on_close: move |_| unlocking.set(false) } }
+            if mcp_help_open() { McpHelpPanel { vault_locked: vault_locked(), envs: collection.read().envs.clone(), on_close: move |_| mcp_help_open.set(false) } }
+            if let Some(message) = toast() { div { class: "toast", role: "status", "{message}" button { class: "btn ghost", onclick: move |_| toast.set(None), "×" } } }
         }
     }
 }
 
 #[component]
-fn UnlockModal(exists: bool, on_unlocked: EventHandler<()>) -> Element {
+fn UnlockModal(exists: bool, on_unlocked: EventHandler<()>, on_close: EventHandler<()>) -> Element {
     let mut password = use_signal(String::new);
     let mut confirm = use_signal(String::new);
     let mut err = use_signal(|| None::<String>);
@@ -827,12 +855,12 @@ fn UnlockModal(exists: bool, on_unlocked: EventHandler<()>) -> Element {
     rsx! {
         div { class: "modal-bg",
             div { class: "modal",
-                h3 { if exists { "unlock vault" } else { "create vault" } }
+                h3 { if exists { "Unlock credentials" } else { "Protect your credentials" } }
                 div { class: "muted small",
                     if exists {
-                        "enter master password to decrypt secrets"
+                        "Enter your password to use credentials saved on this Mac."
                     } else {
-                        "no vault yet — set a master password. cannot be recovered if lost."
+                        "Choose a password for encrypted credential storage. Keep it somewhere safe: a forgotten password cannot be recovered. Notes and public requests work without unlocking."
                     }
                 }
                 label { "password" }
@@ -861,17 +889,11 @@ fn UnlockModal(exists: bool, on_unlocked: EventHandler<()>) -> Element {
                     button {
                         class: "btn ghost",
                         disabled: unlocking(),
-                        onclick: move |_| {
-                            spawn(async move {
-                                if let Err(e) = api::open_notes_workspace().await {
-                                    err.set(Some(format!("Couldn't open notes: {e}")));
-                                }
-                            });
-                        },
-                        "Back to notes"
+                        onclick: move |_| on_close.call(()),
+                        "Cancel"
                     }
                     button { class: "btn primary", disabled: *unlocking.read(), onclick: move |_| submit(),
-                        if *unlocking.read() { "Unlocking…" } else if exists { "unlock" } else { "create" }
+                        if *unlocking.read() { "Unlocking…" } else if exists { "Unlock" } else { "Create password" }
                     }
                 }
             }
@@ -886,7 +908,8 @@ fn ReqRow(
     name: String,
     rel_path: String,
     selected: bool,
-    mut selected_req: Signal<Option<String>>,
+    disabled: bool,
+    on_select: EventHandler<String>,
 ) -> Element {
     let folder = std::path::Path::new(&rel_path)
         .parent()
@@ -896,13 +919,43 @@ fn ReqRow(
     let method_lower = method.to_lowercase();
     let id_click = id.clone();
     rsx! {
-        div {
-            class: if selected { "row selected" } else { "row" },
-            onclick: move |_| selected_req.set(Some(id_click.clone())),
+        button {
+            aria_current: if selected { "true" } else { "false" },
+            class: if selected { "row request-row selected" } else { "row request-row" },
+            disabled,
+            onclick: move |_| on_select.call(id_click.clone()),
             span { class: "method method-{method_lower}", "{method}" }
             span { class: "row-title", "{name}" }
             span { class: "row-meta", "{folder}" }
         }
+    }
+}
+
+#[component]
+fn EnvironmentManager(
+    envs: Vec<Env>,
+    active: Option<String>,
+    on_edit: EventHandler<Env>,
+    on_new: EventHandler<()>,
+    on_close: EventHandler<()>,
+) -> Element {
+    rsx! {
+        div { class: "modal-bg", div { class: "modal environment-manager", role: "dialog", aria_modal: "true", aria_label: "Manage environments",
+            h3 { "Environments" }
+            p { class: "muted", "Create or edit environments here. Choose one beside Send when you want to use it." }
+            if envs.is_empty() { p { class: "list-empty", "No environments yet. You can send a complete URL without one." } }
+            for env in envs {
+                div { class: "environment-manager-row",
+                    div { strong { "{env.name}" } small { "{env.variables.len()} variables" } }
+                    if active.as_ref() == Some(&env.name) { span { class: "environment-active", "Current" } }
+                    button { class: "btn", aria_label: "Edit {env.name}", onclick: { let env = env.clone(); move |_| on_edit.call(env.clone()) }, "Edit" }
+                }
+            }
+            div { class: "modal-actions",
+                button { class: "btn", onclick: move |_| on_new.call(()), "New environment" }
+                button { class: "btn primary", onclick: move |_| on_close.call(()), "Done" }
+            }
+        } }
     }
 }
 
@@ -915,14 +968,14 @@ fn NewEnvModal(on_close: EventHandler<()>, envs: Vec<Env>) -> Element {
     rsx! {
         div { class: "modal-bg",
             div { class: "modal",
-                h3 { "new env" }
+                h3 { "New environment" }
                 label { "name" }
                 input {
                     autofocus: true,
                     value: "{name}",
                     oninput: move |e| name.set(e.value()),
                 }
-                label { "template (copy vars from)" }
+                label { "Copy variable names from" }
                 select {
                     onchange: move |e| {
                         let v = e.value();
@@ -962,33 +1015,45 @@ fn NewEnvModal(on_close: EventHandler<()>, envs: Vec<Env>) -> Element {
 }
 
 #[component]
-fn EditEnvModal(env: Env, on_close: EventHandler<()>) -> Element {
+fn EditEnvModal(
+    env: Env,
+    vault_locked: Signal<bool>,
+    on_unlock: EventHandler<()>,
+    on_close: EventHandler<()>,
+) -> Element {
     let mut vars = use_signal(|| env.variables.clone());
     let mut secret_values = use_signal(std::collections::HashMap::<String, String>::new);
     let mut err = use_signal(|| None::<String>);
     let mut new_name = use_signal(|| env.name.clone());
     let env_name = env.name.clone();
     let env_path = env.path.clone();
+    let deleted_env = env.clone();
 
     let en = env_name.clone();
     use_effect(move || {
+        if vault_locked() {
+            return;
+        }
         let en = en.clone();
-        let vs = vars.read().clone();
+        let vs = vars.peek().clone();
         spawn(async move {
             let mut map = std::collections::HashMap::new();
             for v in vs.iter().filter(|v| v.secret) {
                 if let Ok(Some(s)) = api::get_secret(&en, &v.name).await {
-                    map.insert(v.name.clone(), s);
+                    map.entry(v.name.clone()).or_insert(s);
                 }
             }
-            secret_values.set(map);
+            let mut current = secret_values.write();
+            for (name, value) in map {
+                current.entry(name).or_insert(value);
+            }
         });
     });
 
     rsx! {
         div { class: "modal-bg",
             div { class: "modal wide",
-                h3 { "edit env" }
+                h3 { "Environment settings" }
                 label { "name" }
                 input {
                     value: "{new_name}",
@@ -1016,7 +1081,10 @@ fn EditEnvModal(env: Env, on_close: EventHandler<()>) -> Element {
                                                 value: "{v.name}",
                                                 oninput: move |e| {
                                                     let mut cur = vars.read().clone();
-                                                    cur[idx].name = e.value();
+                                                    let name = e.value();
+                                                    let old_name = cur[idx].name.clone();
+                                                    { let mut values = secret_values.write(); if let Some(value) = values.remove(&old_name) { values.insert(name.clone(), value); } }
+                                                    cur[idx].name = name;
                                                     vars.set(cur);
                                                 },
                                             }
@@ -1097,12 +1165,14 @@ fn EditEnvModal(env: Env, on_close: EventHandler<()>) -> Element {
                         cur.push(EnvVar::default());
                         vars.set(cur);
                     },
-                    "+ add var"
+                    "Add variable"
                 }
 
                 if let Some(e) = err.read().as_ref() { div { class: "error", "{e}" } }
+                if vault_locked() { button { class: "btn", onclick: move |_| on_unlock.call(()), "Unlock credentials…" } }
                 div { class: "modal-actions",
-                    button { class: "btn", onclick: move |_| on_close.call(()), "cancel" }
+                    button { class: "btn ghost danger", onclick: move |_| { let env = deleted_env.clone(); spawn(async move { match api::delete_env(&env).await { Ok(()) => on_close.call(()), Err(message) => err.set(Some(message)) } }); }, "Move to deleted files" }
+                    button { class: "btn", onclick: move |_| on_close.call(()), "Cancel" }
                     button {
                         class: "btn primary",
                         onclick: move |_| {
@@ -1111,6 +1181,7 @@ fn EditEnvModal(env: Env, on_close: EventHandler<()>) -> Element {
                             let vs = vars.read().clone();
                             let secrets = secret_values.read().clone();
                             let path = env_path.clone();
+                            let revision = env.revision.clone();
                             spawn(async move {
                                 if target_name.is_empty() {
                                     err.set(Some("name required".into()));
@@ -1129,7 +1200,7 @@ fn EditEnvModal(env: Env, on_close: EventHandler<()>) -> Element {
                                     value: if v.secret { String::new() } else { v.value.clone() },
                                     secret: v.secret,
                                 }).collect();
-                                let env = Env { name: final_name.clone(), variables: stripped.clone(), path: final_path };
+                                let env = Env { name: final_name.clone(), variables: stripped.clone(), path: final_path, revision: if final_name == old_name { revision } else { String::new() } };
                                 if let Err(e) = api::save_env(&env).await {
                                     err.set(Some(e));
                                     return;
@@ -1155,69 +1226,6 @@ fn EditEnvModal(env: Env, on_close: EventHandler<()>) -> Element {
     }
 }
 
-#[component]
-fn NewRequestModal(default_folder: String, on_close: EventHandler<()>) -> Element {
-    let mut name = use_signal(String::new);
-    let mut method = use_signal(|| "GET".to_string());
-    let mut url = use_signal(String::new);
-    let mut folder = use_signal(|| default_folder);
-    let mut err = use_signal(|| None::<String>);
-
-    rsx! {
-        div { class: "modal-bg",
-            div { class: "modal",
-                h3 { "new request" }
-                label { "name" }
-                input {
-                    autofocus: true,
-                    value: "{name}",
-                    oninput: move |e| name.set(e.value()),
-                }
-                label { "method" }
-                select {
-                    onchange: move |e| method.set(e.value()),
-                    for m in ["GET","POST","PUT","PATCH","DELETE","HEAD","OPTIONS"].iter() {
-                        option { value: "{m}", selected: method.read().as_str() == *m, "{m}" }
-                    }
-                }
-                label { "url" }
-                input {
-                    value: "{url}",
-                    placeholder: "{{baseUrl}}/path",
-                    oninput: move |e| url.set(e.value()),
-                }
-                label { "folder (relative to collection root)" }
-                input {
-                    value: "{folder}",
-                    oninput: move |e| folder.set(e.value()),
-                }
-                if let Some(e) = err.read().as_ref() { div { class: "error", "{e}" } }
-                div { class: "modal-actions",
-                    button { class: "btn", onclick: move |_| on_close.call(()), "cancel" }
-                    button {
-                        class: "btn primary",
-                        onclick: move |_| {
-                            let f = folder.read().clone();
-                            let n = name.read().clone();
-                            let m = method.read().clone();
-                            let u = url.read().clone();
-                            if n.trim().is_empty() { err.set(Some("name required".into())); return; }
-                            if f.trim().is_empty() { err.set(Some("folder required".into())); return; }
-                            spawn(async move {
-                                match api::create_request(&f, &n, &m, &u).await {
-                                    Ok(_) => on_close.call(()),
-                                    Err(e) => err.set(Some(e)),
-                                }
-                            });
-                        },
-                        "create"
-                    }
-                }
-            }
-        }
-    }
-}
-
 #[derive(Clone, Copy, PartialEq)]
 enum ImportAction {
     ChooseFile,
@@ -1226,7 +1234,11 @@ enum ImportAction {
 }
 
 #[component]
-fn ImportCurlModal(default_folder: String, on_close: EventHandler<()>) -> Element {
+fn ImportCurlModal(
+    default_folder: String,
+    on_unlock: EventHandler<()>,
+    on_close: EventHandler<()>,
+) -> Element {
     let mut input = use_signal(String::new);
     let mut name = use_signal(String::new);
     let mut folder = use_signal(|| default_folder);
@@ -1343,6 +1355,7 @@ fn ImportCurlModal(default_folder: String, on_close: EventHandler<()>) -> Elemen
                     }
                     if let Some(error) = err.read().as_ref() {
                         p { class: "import-error", role: "alert", "{error}" }
+                        if error.to_lowercase().contains("unlock") { button { class: "btn", onclick: move |_| { err.set(None); on_unlock.call(()); }, "Unlock credentials…" } }
                     }
                 }
                 footer { class: "import-footer",
@@ -1357,7 +1370,11 @@ fn ImportCurlModal(default_folder: String, on_close: EventHandler<()>) -> Elemen
 }
 
 #[component]
-fn ImportOpenApiModal(on_close: EventHandler<()>, on_toast: EventHandler<String>) -> Element {
+fn ImportOpenApiModal(
+    on_unlock: EventHandler<()>,
+    on_close: EventHandler<()>,
+    on_toast: EventHandler<String>,
+) -> Element {
     let mut spec_path = use_signal(String::new);
     let mut folder_prefix = use_signal(|| "openapi".to_string());
     let mut env_name_override = use_signal(|| None::<String>);
@@ -1558,11 +1575,12 @@ fn ImportOpenApiModal(on_close: EventHandler<()>, on_toast: EventHandler<String>
                             "Fill empty JSON bodies in existing requests"
                         }
                         p { id: "openapi-import-fill-hint", class: "import-hint import-option-detail",
-                            "Matching files are rewritten, including their YAML formatting and comments."
+                            "Only matching requests with empty JSON bodies are updated. Existing values, examples, and unrelated YAML content are preserved."
                         }
                     }
                     if let Some(error) = err.read().as_ref() {
                         p { class: "import-error", role: "alert", "{error}" }
+                        if error.to_lowercase().contains("unlock") { button { class: "btn", onclick: move |_| { err.set(None); on_unlock.call(()); }, "Unlock credentials…" } }
                     }
                 }
                 footer { class: "import-footer",
@@ -1604,351 +1622,141 @@ enum EditorTab {
 
 #[component]
 fn RequestEditor(
-    req: Request,
+    mut draft: Signal<Request>,
+    saving: bool,
+    saved: bool,
     firing: bool,
-    current_env_name: Option<String>,
     on_fire: EventHandler<()>,
-    on_saved: EventHandler<()>,
+    on_save: EventHandler<()>,
+    on_cancel: EventHandler<()>,
+    envs: Vec<Env>,
+    mut selected_env: Signal<Option<String>>,
+    on_manage_env: EventHandler<()>,
     on_toast: EventHandler<String>,
+    on_error: EventHandler<String>,
+    on_duplicate: EventHandler<()>,
+    on_delete: EventHandler<()>,
 ) -> Element {
-    let mut method = use_signal(|| req.http.method.clone());
-    let (init_url, init_extra_params) = split_url_and_params(&req.http.url);
-    let mut url = use_signal(|| init_url);
-    let headers = use_signal(|| req.http.headers.clone());
-    let mut params = use_signal(|| {
-        // Merge params from URL query into existing params tab.
-        // URL-derived rows come first; skip any whose key already appears
-        // in req.http.params to avoid duplicates (Bruno stores params in
-        // both the url string and the params[] array for the same key).
-        let existing_keys: std::collections::HashSet<&str> =
-            req.http.params.iter().map(|p| p.name.as_str()).collect();
-        let mut merged: Vec<KV> = init_extra_params
-            .into_iter()
-            .filter(|p| !existing_keys.contains(p.name.as_str()))
-            .collect();
-        for p in &req.http.params {
-            merged.push(p.clone());
-        }
-        merged
-    });
-    let auth_config = use_signal(|| req.http.auth_config.clone().unwrap_or_default());
-    let mut body_type = use_signal(|| req.http.body.kind.clone().unwrap_or_default());
-    let mut body_text = use_signal(|| {
-        // Bruno stores body under `data`; older hitr saves used `json`/`text`.
-        // Prefer whichever is non-empty.
-        let b = &req.http.body;
-        let candidates = match body_type.peek().as_str() {
-            "json" => [&b.json, &b.data, &b.text],
-            "text" => [&b.text, &b.data, &b.json],
-            _ => [&b.data, &b.json, &b.text],
-        };
-        candidates
-            .iter()
-            .find_map(|f| f.as_ref().filter(|s| !s.is_empty()).cloned())
-            .unwrap_or_default()
-    });
-    let mut tab = use_signal(|| EditorTab::Body);
-    let mut save_err = use_signal(|| None::<String>);
-    // Bumped on every user edit. The debounced task snapshots the value on
-    // spawn and re-checks after sleeping — if it changed, another edit
-    // arrived and this task's save is stale, so it bails.
-    let mut save_gen = use_signal(|| 0usize);
-    // "saving..." indicator, on when a save is in flight.
-    let mut saving = use_signal(|| false);
-
-    let orig = req.clone();
-    let mut bump = move || {
-        let n = *save_gen.peek() + 1;
-        save_gen.set(n);
-    };
-
-    // Autosave: react to save_gen. Wait 500ms. If save_gen changed during the
-    // wait, another edit came in — do nothing (that later task will save).
-    // Skip the very first fire (component mount, no user edit).
-    let orig_for_effect = orig.clone();
+    let mut tab = use_signal(|| EditorTab::Params);
+    let mut more = use_signal(|| false);
+    let headers = use_signal(Vec::<KV>::new);
+    let params = use_signal(Vec::<KV>::new);
+    let auth_config = use_signal(AuthConfig::default);
+    let mut editor_id = use_signal(String::new);
+    let mut headers = headers;
+    let mut params = params;
+    let mut auth_config = auth_config;
+    // Row editors own their editing signals; synchronize on selection and changes from saved credentials.
     use_effect(move || {
-        let stamp = *save_gen.read();
-        if stamp == 0 {
-            return;
+        let req = draft();
+        if *headers.peek() != req.http.headers {
+            headers.set(req.http.headers.clone());
         }
-        let orig = orig_for_effect.clone();
-        spawn(async move {
-            gloo_timers::future::TimeoutFuture::new(500).await;
-            if *save_gen.peek() != stamp {
-                return;
-            }
-            let mut updated = orig;
-            updated.http.method = method.peek().clone();
-            updated.http.url = url.peek().clone();
-            updated.http.headers = headers.peek().clone();
-            updated.http.params = params.peek().clone();
-            let bt = body_type.peek().clone();
-            let bx = body_text.peek().clone();
-            updated.http.body = Body {
-                kind: if bt.is_empty() {
-                    None
-                } else {
-                    Some(bt.clone())
-                },
-                json: None,
-                text: None,
-                data: if !bt.is_empty() && !bx.is_empty() {
-                    Some(bx.clone())
-                } else {
-                    None
-                },
-            };
-            let ac = auth_config.peek().clone();
-            updated.http.auth_config = if ac.mode.is_empty() || ac.mode == "inherit" {
-                None
-            } else {
-                Some(ac)
-            };
-            saving.set(true);
-            match api::save_request(&updated).await {
-                Ok(_) => {
-                    save_err.set(None);
-                    on_saved.call(());
-                }
-                Err(e) => save_err.set(Some(e)),
-            }
-            saving.set(false);
-        });
+        if *params.peek() != req.http.params {
+            params.set(req.http.params.clone());
+        }
+        let auth = req.http.auth_config.unwrap_or_default();
+        if *auth_config.peek() != auth {
+            auth_config.set(auth);
+        }
+        if *editor_id.peek() != req.id {
+            editor_id.set(req.id);
+            tab.set(EditorTab::Params);
+        }
     });
-
-    let mut name_input = use_signal(|| req.info.name.clone());
-    let mut rename_pending = use_signal(|| false);
-    let mut rename_err = use_signal(|| None::<String>);
-    let orig_id = req.id.clone();
-
     rsx! {
-        div { class: "req-editor",
-            div { class: "req-line",
-                input {
-                    class: "name-input",
-                    value: "{name_input}",
-                    placeholder: "request name",
-                    oninput: move |e| {
-                        name_input.set(e.value());
-                        rename_pending.set(true);
+        section { class: "req-editor", aria_label: "Request editor",
+            div { class: "req-line request-title-line",
+                input { class: "name-input", aria_label: "Request name", value: "{draft.read().info.name}", oninput: move |event| draft.write().info.name = event.value() }
+                span { class: "save-status", role: "status", if saving { "Saving…" } else if saved { "Saved" } else if draft.read().path.is_empty() { "Unsaved request" } else { "Edited" } }
+                button { id: "save-request", class: "btn ghost", disabled: saving, onclick: move |_| on_save.call(()), "Save" }
+                div { class: "request-more",
+                    button { class: "btn ghost", aria_label: "Request actions", aria_expanded: more(), onclick: move |_| more.toggle(), "•••" }
+                    if more() { div { class: "request-actions-menu",
+                        button { class: "btn ghost", onclick: move |_| { more.set(false); let req = draft(); let env = selected_env(); spawn(async move { match api::to_curl(&req, env.as_deref(), false).await { Ok(command) => { copy_to_clipboard(&command); on_toast.call("cURL copied with credentials redacted".into()); }, Err(message) => on_error.call(message) } }); }, "Copy as cURL" }
+                        button { class: "btn ghost", onclick: move |_| { more.set(false); let req = draft(); let env = selected_env(); spawn(async move { match api::to_curl(&req, env.as_deref(), true).await { Ok(command) => { copy_to_clipboard(&command); on_toast.call("cURL copied, including credentials".into()); }, Err(message) => on_error.call(message) } }); }, "Copy cURL with credentials" }
+                        if !draft.read().path.is_empty() {
+                            button { class: "btn ghost", onclick: move |_| { more.set(false); on_duplicate.call(()); }, "Duplicate as draft" }
+                            button { class: "btn ghost danger", onclick: move |_| { more.set(false); on_delete.call(()); }, "Move to deleted files" }
+                        }
+                    } }
+                }
+            }
+            div { class: "req-line request-address-line",
+                select { class: "method-select method-{draft.read().http.method.to_lowercase()}", aria_label: "HTTP method", value: "{draft.read().http.method}", onchange: move |event| draft.write().http.method = event.value(),
+                    for method in ["GET","POST","PUT","PATCH","DELETE","HEAD","OPTIONS"] { option { value: method, "{method}" } }
+                }
+                input { class: "url-input", aria_label: "Request URL or cURL command", placeholder: "Enter a URL or paste cURL", value: "{draft.read().http.url}",
+                    oninput: move |event| {
+                        let value = event.value();
+                        if value.trim_start().starts_with("curl ") {
+                            spawn(async move { match api::parse_curl(&value).await {
+                                Ok(parsed) => { draft.write().http = parsed.http; on_toast.call("cURL ready to send. Credentials stay in memory until saved securely.".into()); }
+                                Err(message) => on_error.call(message),
+                            } });
+                        } else { draft.write().http.url = value; }
                     },
                     onblur: move |_| {
-                        if !*rename_pending.peek() { return; }
-                        let rid = orig_id.clone();
-                        let new_name = name_input.read().trim().to_string();
-                        if new_name.is_empty() {
-                            rename_err.set(Some("name required".into()));
-                            return;
+                        let url = draft.peek().http.url.clone();
+                        if url.contains('?') {
+                            let (base, extras) = split_url_and_params(&url);
+                            let mut req = draft.write(); req.http.url = base;
+                            for extra in extras { if let Some(existing) = req.http.params.iter_mut().find(|item| item.name == extra.name) { *existing = extra; } else { req.http.params.push(extra); } }
                         }
-                        rename_pending.set(false);
-                        spawn(async move {
-                            match api::rename_request(&rid, &new_name).await {
-                                Ok(_) => { rename_err.set(None); on_saved.call(()); }
-                                Err(e) => rename_err.set(Some(e)),
-                            }
-                        });
+                    }
+                }
+                if firing { button { class: "btn", onclick: move |_| on_cancel.call(()), "Cancel" } }
+                button { class: "btn primary send-button", disabled: firing || draft.read().http.url.trim().is_empty(), onclick: move |_| on_fire.call(()), if firing { "Sending…" } else { "Send" } }
+            }
+            div { class: "request-environment",
+                label { r#for: "active-environment", "Environment" }
+                select { id: "active-environment", value: selected_env().unwrap_or_default(), onchange: move |event| { let value = event.value(); selected_env.set(if value.is_empty() { None } else { Some(value) }); },
+                    option { value: "", "None" }
+                    for env in envs { option { value: "{env.name}", "{env.name}" } }
+                }
+                button { class: "btn small ghost", onclick: move |_| on_manage_env.call(()), "Manage…" }
+            }
+            div { class: "req-tabs", role: "tablist", aria_label: "Request details",
+                for (value,label) in [(EditorTab::Params,"Parameters"),(EditorTab::Headers,"Headers"),(EditorTab::Body,"Body"),(EditorTab::Auth,"Authentication")] {
+                    button { class: if tab() == value { "tab active" } else { "tab" }, role: "tab", aria_selected: tab() == value, onclick: move |_| tab.set(value), "{label}" }
+                }
+            }
+            div { class: "req-tab-body", role: "tabpanel",
+                match tab() {
+                    EditorTab::Params => rsx! { KVEditor { items: params, on_change: move |_| draft.write().http.params = params.peek().clone() } },
+                    EditorTab::Headers => rsx! { KVEditor { items: headers, on_change: move |_| draft.write().http.headers = headers.peek().clone() } },
+                    EditorTab::Auth => rsx! {
+                        AuthEditor { config: auth_config, on_change: move |_| draft.write().http.auth_config = Some(auth_config.peek().clone()) }
+                        p { class: "auth-storage-hint", "Credentials typed here stay in memory until you save. Saving stores them in your encrypted vault; collection files keep references." }
                     },
-                }
-            }
-            if let Some(e) = rename_err.read().as_ref() {
-                div { class: "error small", "{e}" }
-            }
-            div { class: "req-line",
-                select {
-                    class: "method-select method-{method.read().to_lowercase()}",
-                    onchange: move |e| { method.set(e.value()); bump(); },
-                    for m in ["GET","POST","PUT","PATCH","DELETE","HEAD","OPTIONS"].iter() {
-                        option { value: "{m}", selected: method.read().as_str() == *m, "{m}" }
-                    }
-                }
-                input {
-                    class: "url-input",
-                    value: "{url}",
-                    oninput: move |e| {
-                        let v = e.value();
-                        // Auto-split query pairs into params tab as user types
-                        // — but only when the input actually contains `?`, so
-                        // templates like `{{baseUrl}}/path` don't get chopped.
-                        if v.contains('?') {
-                            let (base, extras) = split_url_and_params(&v);
-                            let mut cur = params.read().clone();
-                            let existing: std::collections::HashSet<String> =
-                                cur.iter().map(|p| p.name.clone()).collect();
-                            for e in extras {
-                                if !existing.contains(&e.name) { cur.push(e); }
-                            }
-                            params.set(cur);
-                            url.set(base);
-                        } else {
-                            url.set(v);
-                        }
-                        bump();
-                    },
-                    placeholder: "{{baseUrl}}/path"
-                }
-                if *saving.read() {
-                    span { class: "muted small", "saving…" }
-                }
-                {
-                    let rid = orig.id.clone();
-                    let rid2 = orig.id.clone();
-                    let orig_del = orig.clone();
-                    let env_for_curl = current_env_name.clone();
-                    rsx! {
-                        button {
-                            class: "btn icon",
-                            title: "duplicate request",
-                            onclick: move |_| {
-                                let rid = rid.clone();
-                                spawn(async move {
-                                    if api::duplicate_request(&rid).await.is_ok() {
-                                        on_toast.call("request duplicated".into());
-                                        on_saved.call(());
-                                    } else {
-                                        on_toast.call("duplicate failed".into());
-                                    }
-                                });
-                            },
-                            "⧉"
-                        }
-                        button {
-                            class: "btn icon wide",
-                            title: "copy as curl",
-                            onclick: move |_| {
-                                let rid = rid2.clone();
-                                let env = env_for_curl.clone();
-                                spawn(async move {
-                                    if let Ok(s) = api::to_curl(&rid, env.as_deref()).await {
-                                        copy_to_clipboard(&s);
-                                        on_toast.call("curl copied".into());
-                                    }
-                                });
-                            },
-                            "</>"
-                        }
-                        button {
-                            class: "btn icon danger",
-                            title: "delete request",
-                            onclick: move |_| {
-                                let r = orig_del.clone();
-                                spawn(async move {
-                                    if api::delete_request(&r).await.is_ok() {
-                                        on_saved.call(());
-                                    }
-                                });
-                            },
-                            "🗑"
-                        }
-                    }
-                }
-                button {
-                    class: if firing { "btn primary disabled" } else { "btn primary" },
-                    disabled: firing,
-                    onclick: move |_| on_fire.call(()),
-                    if firing { "Sending…" } else { "Send" }
-                }
-            }
-            div { class: "req-tabs",
-                {
-                    let cur = *tab.read();
-                    rsx! {
-                        button {
-                            class: if cur == EditorTab::Params { "tab active" } else { "tab" },
-                            onclick: move |_| tab.set(EditorTab::Params),
-                            "params ({params.read().len()})"
-                        }
-                        button {
-                            class: if cur == EditorTab::Headers { "tab active" } else { "tab" },
-                            onclick: move |_| tab.set(EditorTab::Headers),
-                            "headers ({headers.read().len()})"
-                        }
-                        button {
-                            class: if cur == EditorTab::Body { "tab active" } else { "tab" },
-                            onclick: move |_| tab.set(EditorTab::Body),
-                            "body"
-                        }
-                        button {
-                            class: if cur == EditorTab::Auth { "tab active" } else { "tab" },
-                            onclick: move |_| tab.set(EditorTab::Auth),
-                            "auth"
-                        }
-                    }
-                }
-            }
-            div { class: "req-tab-body",
-                match *tab.read() {
-                    EditorTab::Params => rsx! { KVEditor { items: params, on_change: move |_| bump() } },
-                    EditorTab::Headers => rsx! { KVEditor { items: headers, on_change: move |_| bump() } },
-                    EditorTab::Auth => rsx! { AuthEditor { config: auth_config, on_change: move |_| bump() } },
                     EditorTab::Body => rsx! {
-                        div { class: "body-editor",
-                            div { class: "body-type-row",
-                                span { class: "muted small", "type" }
-                                for t in ["none","json","text"].iter() {
-                                    button {
-                                        class: if body_type.read().as_str() == *t || (t == &"none" && body_type.read().is_empty()) { "tab active" } else { "tab" },
-                                        onclick: move |_| {
-                                            body_type.set(if *t == "none" { String::new() } else { t.to_string() });
-                                            bump();
-                                        },
-                                        "{t}"
+                        div { class: "body-type-row",
+                            for (kind,label) in [("","None"),("json","JSON"),("text","Text")] { button { class: if draft.read().http.body.kind.as_deref().unwrap_or_default() == kind { "tab active" } else { "tab" }, onclick: move |_| draft.write().http.body.kind = if kind.is_empty() { None } else { Some(kind.into()) }, "{label}" } }
+                            if draft.read().http.body.kind.as_deref() == Some("json") {
+                                button { class: "btn small ghost", onclick: move |_| {
+                                    let body = draft.peek().http.body.clone(); let raw = body.data.or(body.json).or(body.text).unwrap_or_default();
+                                    match serde_json::from_str::<serde_json::Value>(&raw) {
+                                        Ok(value) => { if let Ok(pretty) = serde_json::to_string_pretty(&value) { let mut req = draft.write(); req.http.body.data = Some(pretty); req.http.body.json = None; req.http.body.text = None; } }
+                                        Err(message) => on_error.call(format!("Could not format JSON: {message}")),
                                     }
-                                }
-                                if body_type.read().as_str() == "json" {
-                                    button {
-                                        class: "btn small ghost",
-                                        onclick: move |_| {
-                                            let cur = body_text.read().clone();
-                                            match serde_json::from_str::<serde_json::Value>(&cur) {
-                                                Ok(v) => {
-                                                    if let Ok(pretty) = serde_json::to_string_pretty(&v) {
-                                                        body_text.set(pretty);
-                                                        bump();
-                                                    }
-                                                }
-                                                Err(_) => save_err.set(Some("invalid JSON".into())),
-                                            }
-                                        },
-                                        "format"
-                                    }
-                                }
-                            }
-                            if !body_type.read().is_empty() {
-                                textarea {
-                                    class: "body-text",
-                                    spellcheck: false,
-                                    value: "{body_text}",
-                                    oninput: move |e| { body_text.set(e.value()); bump(); },
-                                    onkeydown: move |e| {
-                                        if (e.modifiers().meta() || e.modifiers().ctrl()) && e.key() == Key::Character("/".into()) {
-                                            e.prevent_default();
-                                            if let Some(win) = web_sys::window()
-                                                && let Some(doc) = win.document()
-                                                    && let Some(active) = doc.active_element()
-                                                        && let Ok(ta) = active.dyn_into::<web_sys::HtmlTextAreaElement>() {
-                                                            let val = ta.value();
-                                                            let s = ta.selection_start().ok().flatten().unwrap_or(0) as usize;
-                                                            let en = ta.selection_end().ok().flatten().unwrap_or(0) as usize;
-                                                            let (new_val, ns, ne) = toggle_line_comment(&val, s, en);
-                                                            ta.set_value(&new_val);
-                                                            let _ = ta.set_selection_start(Some(ns as u32));
-                                                            let _ = ta.set_selection_end(Some(ne as u32));
-                                                            body_text.set(new_val);
-                                                            bump();
-                                                        }
-                                        }
-                                    },
-                                    placeholder: "request body… (⌘/ to comment)"
-                                }
-                            } else {
-                                div { class: "muted center", "no body" }
+                                }, "Format JSON" }
                             }
                         }
-                    }
+                        if draft.read().http.body.kind.is_some() {
+                            textarea { class: "body-text", aria_label: "Request body", spellcheck: false, value: draft.read().http.body.data.clone().or(draft.read().http.body.json.clone()).or(draft.read().http.body.text.clone()).unwrap_or_default(), placeholder: "Request body", oninput: move |event| { let mut req = draft.write(); req.http.body.data = Some(event.value()); req.http.body.json = None; req.http.body.text = None; },
+                                onkeydown: move |event| {
+                                    if (event.modifiers().meta() || event.modifiers().ctrl()) && event.key() == Key::Character("/".into()) {
+                                        event.prevent_default();
+                                        if let Some(area) = web_sys::window().and_then(|window| window.document()).and_then(|doc| doc.active_element()).and_then(|element| element.dyn_into::<web_sys::HtmlTextAreaElement>().ok()) {
+                                            let (value,start,end) = toggle_line_comment(&area.value(), area.selection_start().ok().flatten().unwrap_or(0) as usize, area.selection_end().ok().flatten().unwrap_or(0) as usize);
+                                            area.set_value(&value); let _ = area.set_selection_start(Some(start as u32)); let _ = area.set_selection_end(Some(end as u32)); draft.write().http.body.data = Some(value);
+                                        }
+                                    }
+                                }
+                            }
+                        } else { p { class: "muted", "This request has no body." } }
+                    },
                 }
-            }
-            if let Some(e) = save_err.read().as_ref() {
-                div { class: "error small", "{e}" }
             }
         }
     }
@@ -2060,7 +1868,7 @@ fn AuthEditor(config: Signal<AuthConfig>, on_change: EventHandler<()>) -> Elemen
                             config.set(c);
                             on_change.call(());
                         },
-                        "{m}"
+                        match *m { "inherit" => "Use environment", "bearer" => "Bearer token", "api_key" => "API key", "basic" => "Basic", _ => "None" }
                     }
                 }
             }
@@ -2071,7 +1879,7 @@ fn AuthEditor(config: Signal<AuthConfig>, on_change: EventHandler<()>) -> Elemen
                         input {
                             class: "auth-input",
                             r#type: "password",
-                            placeholder: "{{bearerToken}} or literal",
+                            placeholder: "Token or {{variable}}",
                             value: "{config.read().token}",
                             oninput: move |e| {
                                 let mut c = config.read().clone();
@@ -2101,7 +1909,7 @@ fn AuthEditor(config: Signal<AuthConfig>, on_change: EventHandler<()>) -> Elemen
                         input {
                             class: "auth-input",
                             r#type: "password",
-                            placeholder: "{{apiKey}} or literal",
+                            placeholder: "API key or {{variable}}",
                             value: "{config.read().token}",
                             oninput: move |e| {
                                 let mut c = config.read().clone();
@@ -2162,7 +1970,7 @@ fn AuthEditor(config: Signal<AuthConfig>, on_change: EventHandler<()>) -> Elemen
                 },
                 _ => rsx! {
                     span { class: "muted small", style: "padding: 8px 0; display:block;",
-                        "uses env bearerToken if present, otherwise no auth"
+                        "Uses the selected environment’s bearerToken when available."
                     }
                 },
             }
