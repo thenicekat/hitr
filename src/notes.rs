@@ -697,6 +697,12 @@ fn NoteEditor(
                 "☐"
             }
             button {
+                "data-action": "stack",
+                title: "Create a sequence of tasks",
+                aria_label: "Create a task stack",
+                "☐↓"
+            }
+            button {
                 "data-action": "collapse-done",
                 title: if hide_completed { "Show completed tasks" } else { "Hide completed tasks" },
                 aria_label: if hide_completed { "Show completed tasks" } else { "Hide completed tasks" },

@@ -3,6 +3,7 @@ const toolbar = document.getElementById('note-format-toolbar');
 const popupHost = document.getElementById('note-reminder-popup');
 let selectedLine = null;
 let popupLine = null;
+const expandedStacks = new Set();
 const newId = () => `line-${Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('')}`;
 root.innerHTML = noteContent.clean(await dioxus.recv());
 document.execCommand('styleWithCSS', false, false);
@@ -47,6 +48,7 @@ function ensureLine() {
 
 function clearTask(line) {
   delete line.dataset.taskId;
+  delete line.dataset.stackId;
   delete line.dataset.done;
   delete line.dataset.remindAt;
   line.classList.remove('action-line', 'reminder-due', 'reminder-revealed');
@@ -120,6 +122,32 @@ function decorate() {
     remind.title = line.dataset.remindAt ? new Date(Number(line.dataset.remindAt)).toLocaleString() : 'Set a subtle reminder';
     line.querySelectorAll(':scope > .line-check').forEach(element => { if (element !== check) element.remove(); });
     line.querySelectorAll(':scope > .line-remind').forEach(element => { if (element !== remind) element.remove(); });
+  }
+  const stacks = new Map();
+  for (const line of root.querySelectorAll('[data-task-id][data-stack-id]')) {
+    if (!noteContent.validId(line.dataset.stackId)) { delete line.dataset.stackId; continue; }
+    const lines = stacks.get(line.dataset.stackId) || [];
+    lines.push(line);
+    stacks.set(line.dataset.stackId, lines);
+  }
+  for (const [id, lines] of stacks) {
+    const current = lines.find(line => line.dataset.done !== 'true');
+    const anchor = current || lines[lines.length - 1];
+    const expanded = expandedStacks.has(id);
+    const currentIndex = current ? lines.indexOf(current) : lines.length;
+    lines.forEach((line, index) => {
+      line.classList.toggle('stack-upcoming', !expanded && index > currentIndex);
+      line.querySelectorAll(':scope > .stack-toggle').forEach(button => button.remove());
+    });
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'stack-toggle';
+    button.contentEditable = 'false';
+    button.dataset.editorUi = '';
+    button.dataset.action = 'stack-toggle';
+    button.textContent = expanded ? 'Hide upcoming' : `Stack · ${lines.length} steps`;
+    button.setAttribute('aria-expanded', String(expanded));
+    anchor.append(button);
   }
 }
 
@@ -230,8 +258,52 @@ root.addEventListener('click', event => {
     else { line.dataset.done = 'true'; delete line.dataset.remindAt; }
     closePopup();
     notify();
+  } else if (button.dataset.action === 'stack-toggle') {
+    const id = line.dataset.stackId;
+    if (expandedStacks.has(id)) expandedStacks.delete(id); else expandedStacks.add(id);
+    decorate();
   } else openReminder(line);
 });
+
+function createStack() {
+  const insertionLine = ensureLine();
+  closePopup();
+  const popup = document.createElement('section');
+  popup.className = 'reminder-popover';
+  popup.setAttribute('role', 'dialog');
+  popup.setAttribute('aria-label', 'Create task stack');
+  const heading = document.createElement('strong');
+  heading.textContent = 'Create task stack';
+  const description = document.createElement('p');
+  description.textContent = 'Enter one step per line. The next step appears when you complete the current one.';
+  const input = document.createElement('textarea');
+  input.className = 'stack-input';
+  input.rows = 4;
+  input.placeholder = 'First step\nNext step';
+  input.setAttribute('aria-label', 'Steps, one per line');
+  const actions = document.createElement('div');
+  actions.className = 'reminder-popover-actions';
+  const cancel = document.createElement('button');
+  cancel.type = 'button'; cancel.textContent = 'Cancel';
+  cancel.addEventListener('click', () => { closePopup(); putCaret(insertionLine); });
+  const create = document.createElement('button');
+  create.type = 'button'; create.textContent = 'Create stack'; create.disabled = true;
+  input.addEventListener('input', () => { create.disabled = input.value.split('\n').filter(text => text.trim()).length < 2; });
+  create.addEventListener('click', () => {
+    if (!insertionLine.isConnected) { closePopup(); return; }
+    const id = newId();
+    let after = insertionLine;
+    for (const text of input.value.split('\n').map(text => text.trim()).filter(Boolean)) {
+      const line = document.createElement('div');
+      line.dataset.taskId = newId(); line.dataset.stackId = id;
+      line.textContent = text;
+      after.after(line); after = line;
+    }
+    closePopup(); notify();
+  });
+  actions.append(cancel, create); popup.append(heading, description, input, actions);
+  popupHost.replaceChildren(popup); input.focus();
+}
 
 function toggleTask() {
   const line = ensureLine();
@@ -259,6 +331,7 @@ toolbar.addEventListener('click', event => {
   const button = event.target.closest('button');
   if (!button) return;
   if (button.dataset.action === 'task') { toggleTask(); return; }
+  if (button.dataset.action === 'stack') { createStack(); return; }
   if (button.dataset.action === 'remind') { openReminder(ensureLine()); return; }
   if (!button.dataset.command) return;
   const line = lineAtCursor();
@@ -266,6 +339,7 @@ toolbar.addEventListener('click', event => {
     taskId: line.dataset.taskId,
     done: line.dataset.done,
     remindAt: line.dataset.remindAt,
+    stackId: line.dataset.stackId,
   } : null;
   root.focus();
   document.execCommand(button.dataset.command, false, button.dataset.value || null);

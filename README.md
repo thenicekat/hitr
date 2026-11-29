@@ -20,6 +20,10 @@ and APIs connect. Choose **Start writing** or **Skip intro** to open your first
 note. Completion is remembered. Existing users go straight to their notes;
 anyone can replay the walkthrough from **··· → Quick tour**.
 
+Use **☐↓** in the toolbar to create a stack of steps, one per line. The first
+unfinished step is shown; completing it reveals the next. Select the stack label
+to show and edit upcoming steps. Reopening a step makes it current again.
+
 Use the bell in the toolbar, or **Remind** beside a checkbox, to set a reminder
 for that line. Choose 5, 15, 30, or 60 minutes, or a specific local date and time.
 When a reminder is due, the **whole floating icon glows softly**. There is no

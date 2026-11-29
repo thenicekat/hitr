@@ -17,6 +17,7 @@ const noteContent = (() => {
             const element = document.createElement(child.tagName.toLowerCase());
             if (blocks.has(child.tagName) && validId(child.dataset.taskId)) {
               element.dataset.taskId = child.dataset.taskId;
+              if (validId(child.dataset.stackId)) element.dataset.stackId = child.dataset.stackId;
               if (child.dataset.done === 'true') element.dataset.done = 'true';
               if (validTime(child.dataset.remindAt) && child.dataset.done !== 'true') element.dataset.remindAt = child.dataset.remindAt;
             }
