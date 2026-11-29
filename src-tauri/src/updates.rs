@@ -29,11 +29,29 @@ async fn find_update(app: &AppHandle) -> Result<Option<tauri_plugin_updater::Upd
     use tauri_plugin_updater::UpdaterExt;
     app.updater_builder()
         .timeout(std::time::Duration::from_secs(30))
+        // Divide the connect budget across resolved addresses instead of letting
+        // one unreachable address consume the entire request deadline.
+        // The plugin also carries this client configuration into downloads.
+        .configure_client(|client| client.connect_timeout(std::time::Duration::from_secs(10)))
         .build()
-        .map_err(|error| error.to_string())?
+        .map_err(update_error)?
         .check()
         .await
-        .map_err(|error| error.to_string())
+        .map_err(update_error)
+}
+
+#[cfg(target_os = "macos")]
+fn update_error(error: tauri_plugin_updater::Error) -> String {
+    match &error {
+        tauri_plugin_updater::Error::Reqwest(error) if error.is_timeout() => {
+            "GitHub took too long to respond. Try again, or download the latest Hitr release manually."
+                .into()
+        }
+        tauri_plugin_updater::Error::Reqwest(error) if error.is_connect() => {
+            "Could not connect to GitHub. Check your connection and try again.".into()
+        }
+        _ => error.to_string(),
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -134,7 +152,7 @@ pub async fn install_update(
         update
             .download_and_install(|_, _| {}, || {})
             .await
-            .map_err(|error| error.to_string())?;
+            .map_err(update_error)?;
         app.restart();
     }
 
