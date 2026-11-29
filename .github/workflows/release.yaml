@@ -30,7 +30,13 @@ jobs:
       - name: Install Rust stable + wasm + darwin targets
         uses: dtolnay/rust-toolchain@stable
         with:
+          components: llvm-tools
           targets: wasm32-unknown-unknown,${{ matrix.target }}
+
+      - name: Verify LLVM packaging tools
+        run: |
+          rust_sysroot="$(rustc --print sysroot)"
+          "$rust_sysroot/lib/rustlib/${{ matrix.target }}/bin/rust-objcopy" --version
 
       - name: Install Dioxus CLI
         env:
