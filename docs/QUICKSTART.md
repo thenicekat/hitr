@@ -11,6 +11,8 @@ To use APIs, choose the API button in your note header. Your note saves and the 
 3. Inspect the response status, time, destination, headers, and body. Use **Cancel** while a request runs.
 4. Give the request a name and choose **Save** when you want to keep it. Future edits autosave; Send always uses the current editor contents.
 
+Choose **Layout → Side by side** in the top bar to compare a request and its response in a wide window. Narrow windows use the stacked layout automatically; your choice is remembered. Drag the divider to resize the panels, or focus it and use the arrow keys: left/right side by side, up/down stacked.
+
 Public requests work without creating a vault or environment. Requests time out after 30 seconds. Response previews stop at 5 MB, and binary responses show an explanation instead of garbled text.
 
 ## Use credentials

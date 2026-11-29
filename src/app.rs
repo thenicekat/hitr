@@ -706,6 +706,26 @@ pub fn App() -> Element {
                 button { class: "btn ghost", title: "Return to notes, tasks, and reminders", onclick: move |_| { spawn(async move { if let Err(message) = api::open_notes_workspace().await { error.set(Some(message)); } }); }, "Notes" }
                 span { class: "workspace-name", "APIs" }
                 span { class: "sep" }
+                div { class: "layout-control",
+                    label { r#for: "request-layout", "Layout" }
+                    select {
+                        id: "request-layout",
+                        value: if preferences().side_by_side { "side-by-side" } else { "stacked" },
+                        disabled: !ready(),
+                        title: "Side by side uses the stacked layout in narrow windows",
+                        onchange: move |event| {
+                            let side_by_side = event.value() == "side-by-side";
+                            spawn(async move {
+                                match api::set_request_layout(side_by_side).await {
+                                    Ok(()) => preferences.write().side_by_side = side_by_side,
+                                    Err(message) => error.set(Some(message)),
+                                }
+                            });
+                        },
+                        option { value: "stacked", "Stacked" }
+                        option { value: "side-by-side", "Side by side" }
+                    }
+                }
                 button {
                     class: "btn ghost topbar-icon",
                     title: if vault_locked() { "Unlock credentials" } else { "Lock credentials" },
@@ -773,7 +793,7 @@ pub fn App() -> Element {
                     }
                     footer { class: "collection-footer", "{collection.read().requests.len()} saved requests" }
                 }
-                main { class: "pane response",
+                main { class: "pane response request-workspace", "data-layout": if preferences().side_by_side { "side-by-side" } else { "stacked" },
                     RequestEditor {
                         draft, saving: saving(), saved: last_saved.read().as_ref() == Some(&*draft.read()),
                         firing: execution.is_some(), on_fire: move |_| fire.call(()), on_save: move |_| save.call(()),
@@ -1742,7 +1762,7 @@ fn RequestEditor(
                     }
                 }
                 if firing { button { class: "btn", onclick: move |_| on_cancel.call(()), "Cancel" } }
-                button { class: "btn primary send-button", disabled: firing || draft.read().http.url.trim().is_empty(), onclick: move |_| on_fire.call(()), if firing { "Sending…" } else { "Send" } }
+                button { class: "btn primary send-button", title: "Send request (⌘Enter)", disabled: firing || draft.read().http.url.trim().is_empty(), onclick: move |_| on_fire.call(()), if firing { "Sending…" } else { "Send" } }
             }
             div { class: "request-environment",
                 label { r#for: "active-environment", "Environment" }

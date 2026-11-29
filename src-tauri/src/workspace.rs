@@ -19,6 +19,7 @@ pub struct Preferences {
     pub recent: Vec<String>,
     pub sessions: BTreeMap<String, Session>,
     pub history_enabled: bool,
+    pub side_by_side: bool,
 }
 impl Default for Preferences {
     fn default() -> Self {
@@ -27,6 +28,7 @@ impl Default for Preferences {
             recent: Vec::new(),
             sessions: BTreeMap::new(),
             history_enabled: true,
+            side_by_side: false,
         }
     }
 }

@@ -398,6 +398,14 @@ pub async fn set_history_enabled(enabled: bool) -> Result<(), String> {
     }
     call_unit("set_history_enabled", Args { enabled }).await
 }
+pub async fn set_request_layout(side_by_side: bool) -> Result<(), String> {
+    #[derive(Serialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Args {
+        side_by_side: bool,
+    }
+    call_unit("set_request_layout", Args { side_by_side }).await
+}
 pub async fn restore_deleted_file() -> Result<String, String> {
     call("restore_deleted_file", Empty {}).await
 }

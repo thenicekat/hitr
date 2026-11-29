@@ -1,5 +1,11 @@
 # Release notes
 
+## Unreleased
+
+- Choose a remembered stacked or side-by-side API layout; narrow windows use the stacked view automatically.
+- Resize the request and response panels with the pointer or arrow keys in either layout.
+- Improve secondary-label readability and emphasize the current request, environment, and Send action.
+
 ## 0.3.2 (2026-11-29)
 
 - Keep new tasks and the cursor visible when pressing Enter in a collapsed task stack.

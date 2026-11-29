@@ -833,6 +833,11 @@ fn set_history_enabled(enabled: bool) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn set_request_layout(side_by_side: bool) -> Result<(), String> {
+    workspace::update(|prefs| prefs.side_by_side = side_by_side)
+}
+
+#[tauri::command]
 fn restore_deleted_file(state: State<AppState>) -> Result<String, String> {
     recovery::restore(&state.root.lock().unwrap())
 }
@@ -1254,6 +1259,7 @@ pub fn run() {
             collection_preferences,
             save_collection_session,
             set_history_enabled,
+            set_request_layout,
             restore_deleted_file,
             export_backup,
             reveal_collection,

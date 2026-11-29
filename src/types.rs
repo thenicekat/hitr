@@ -114,6 +114,7 @@ pub struct CollectionPreferences {
     pub recent: Vec<String>,
     pub sessions: std::collections::BTreeMap<String, CollectionSession>,
     pub history_enabled: bool,
+    pub side_by_side: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
