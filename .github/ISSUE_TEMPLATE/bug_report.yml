@@ -1,0 +1,25 @@
+name: Report a problem
+description: Tell us what went wrong in Hitr.
+body:
+  - type: markdown
+    attributes:
+      value: Please remove API credentials and private request/response data before attaching screenshots or files.
+  - type: input
+    id: version
+    attributes:
+      label: Hitr version and macOS version
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: What did you do?
+      description: Include the steps that reproduce the problem.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true

@@ -97,15 +97,15 @@ hitr/
 ## Startup sequence
 
 1. Tauri host launches → `run()` in `lib.rs`:
-   - reads `~/Library/Application Support/hitr/config.json` for last-known collection root (falls back to `~/collections/default`)
+   - reads `~/Library/Application Support/hitr/config.json` for last-known collection root (preserves an existing `~/collections/default`, otherwise creates a collection in application storage)
    - constructs `AppState { root, collection: None, vault: locked }`
    - starts the notes window at icon size and keeps the API window hidden → serves `dist/` (built by `dx serve` in dev, `dx bundle` in release)
 2. Each WebView loads the WASM bundle. `?notes=1` mounts `Notes`; the API window mounts `App`.
 3. `App::use_hook` fires once, including while its window is hidden:
    - `install_input_attrs()` — installs a `MutationObserver` that stamps `autocapitalize=off` on every input as it mounts
-   - `load_all()` — Tauri IPC calls: `vault_status` → `get_root` → `load`
+   - `load_all()` loads the collection, restores the selected request/environment and safe draft from local preferences, and checks credential status
 4. Opening APIs from the note saves pending edits, shows/focuses the API window, and collapses the note to its icon. Save failures leave the draft open.
-5. If the vault is locked, `UnlockModal` blocks API interaction. Its **Back to notes** action works without a password, as does the API toolbar's action once unlocked. `open_notes_workspace` expands/focuses notes and hides APIs, preserving API view state. Both navigation commands recreate their window if it was closed.
+5. Public API interaction is available while the vault is locked. Unlock is an optional dialog opened from Settings or after a save requiring credentials. The **Notes** toolbar action expands/focuses notes and hides APIs, preserving API state. Both navigation commands recreate their window if it was closed. The floating notes icon remains the launch surface.
 
 The notes component observes the WebView's actual viewport size to synchronize
 its expanded state. A native request to open notes therefore works even if it
@@ -118,11 +118,11 @@ user click [send]
     │
     ▼
 fire callback in App                         (src/app.rs)
-    │  invoke("fire_request", {requestId, envName})
+    │  invoke("fire_request", {req, envName, executionId})
     ▼
 lib.rs::fire_request                         (src-tauri/src/lib.rs)
     │  looks up Request + Env from AppState.collection
-    │  reads vault cache (unlocks/decrypts if needed)
+    │  uses the supplied editor snapshot and optional unlocked vault cache
     ▼
 http.rs::fire                                (src-tauri/src/http.rs)
     │  resolve_env_vars(env, vault)          // secrets from vault, non-secrets inline
@@ -143,7 +143,7 @@ App::response signal set → view re-renders
 | Requests | YAML | `<root>/<folder>/<name>.yml` | We write these back via `loader::write_request` when the user saves edits. Runtime fields (`path`, `rel_path`, `id`) stripped before write. Format matches Bruno's for round-trip compat. |
 | Envs | YAML | `<root>/environments/<name>.yml` | Contains variable *names* only. Non-secret values inline. Secret values are absent — they're in the vault. |
 | Secrets | age-encrypted JSON | `~/Library/Application Support/hitr/vault.age` | Passphrase-derived key, ChaCha20-Poly1305. Written atomically via tmp+rename. |
-| Config | JSON | `~/Library/Application Support/hitr/config.json` | Just the collection root path. |
+| Config | JSON | `~/Library/Application Support/hitr/config.json` | Collection root, recent folders, per-collection selection/safe draft, and history preference. |
 
 ## Reactivity model
 
@@ -156,7 +156,7 @@ Dioxus 0.7 signals. Rules that matter:
 - `use_callback(|arg| …)` returns a stable `Callback<T>` — pass to child components to avoid prop-eq breakage.
 - `use_memo(|| …)` recomputes only when subscribed inputs change.
 
-The 300-row render cap (`RENDER_CAP` in `App`) exists because rendering all ~1500 rows in a large collection freezes the WebView on click. Filter narrows through the full list; only the display truncates.
+The request list renders an initial batch of 300 matches and offers **Show more requests**. Search checks the complete collection before batching. Request rows are keyboard-focusable buttons.
 
 ## Tauri IPC contract
 
@@ -211,3 +211,14 @@ reminder scheduling, expiry, completion, and returning to a due line.
 - No CSS framework, no component library. Shared theme tokens and hand-written styles.
 
 The design bias throughout is **cost the feature honestly** — every abstraction, dependency, or config option is one more thing to explain, break, and remove later.
+
+## Consumer workflow invariants
+
+- `http::prepare` is shared by execution and cURL export. Desktop execution receives a current editor snapshot; it never waits for autosave or reads an older collection snapshot.
+- Saved requests autosave after a quiet edit; explicit Save flushes immediately. Temporary drafts can execute without a filename, environment, or vault. Literal credential drafts are not written to workspace preferences.
+- `credentials.rs` moves recognized credential values into the encrypted vault and replaces saved values with request references. Unknown sensitive data in bodies/custom fields still requires user care.
+- `loader.rs` applies known-field changes through a lossless YAML syntax tree, retaining unknown fields, examples, and unrelated comments. Runtime revisions detect external edits. Saves use synchronized temporary files and atomic replacement.
+- `recovery.rs` moves deleted request/environment files into collection-local recovery storage and refuses conflicting restores. Notebook Undo remains independent and unchanged.
+- Response history records environment, destination, method, and time. It redacts known credentials, remains unencrypted, and can be disabled. Request display-name changes preserve file identity and history.
+- Desktop executions have individual cancellation IDs, a 30-second timeout, and a 5 MB response preview limit. Existing responses remain visible while another request runs.
+- `workspace.rs` stores local selection/preferences and exports collection/notebook backups. `HITR_DATA_DIR` isolates all application storage for desktop verification.

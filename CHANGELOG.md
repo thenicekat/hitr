@@ -1,0 +1,14 @@
+# Release notes
+
+## Unreleased
+
+- Preserve the floating notes launch and existing notes, reminders, task stacks, and notebook Undo.
+- Compose API requests as drafts without configuring credentials or choosing a folder first.
+- Send and copy the current editor state through shared request preparation.
+- Correct API-key placement defaults and protect recognized saved credentials in the vault.
+- Preserve existing collection examples, unknown fields, and unrelated YAML comments; detect external file edits.
+- Recover deleted requests and environments, and export collection/notebook backups.
+- Add request cancellation, timeout and response preview limits, execution context, and accessible history.
+- Simplify collection/environment navigation and make keyboard/dialog behavior consistent.
+- Explain unsupported import options and collection load errors.
+- Regenerate icons from an opaque vector source to improve their appearance in the Dock.

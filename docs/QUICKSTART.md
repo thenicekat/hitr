@@ -1,0 +1,38 @@
+# Your first few minutes with Hitr
+
+Hitr opens as a floating notes icon. Click it to write. Use the checkbox button to make a task, and **Remind** beside a task to choose a time. Hitr must remain running for reminders to glow.
+
+To use APIs, choose the API button in your note header. Your note saves and the API workspace opens.
+
+## Send a request
+
+1. Paste a complete HTTP or HTTPS URL into the address field. You can also paste a cURL command.
+2. Choose the HTTP method if needed, then select **Send** or press ⌘Enter.
+3. Inspect the response status, time, destination, headers, and body. Use **Cancel** while a request runs.
+4. Give the request a name and choose **Save** when you want to keep it. Future edits autosave; Send always uses the current editor contents.
+
+Public requests work without creating a vault or environment. Requests time out after 30 seconds. Response previews stop at 5 MB, and binary responses show an explanation instead of garbled text.
+
+## Use credentials
+
+Open **Authentication** and choose Bearer token, API key, or Basic. An API key goes in a header unless you explicitly choose query placement. Environment authentication uses the environment's `bearerToken` variable.
+
+Credentials typed in an unsaved draft remain in memory. Before saving supported authentication values or sensitive headers/query values, unlock credentials from Settings. Hitr saves their values in its encrypted vault and writes references into the collection. A forgotten vault password cannot be recovered. Credentials lock after 15 minutes without app or agent activity.
+
+A draft containing unsaved literal credentials is not written to the workspace preferences. Save it securely before quitting if you need to keep it. Arbitrary request bodies and custom fields can contain sensitive data; inspect them before sharing.
+
+## Organize and import
+
+Choose a collection by selecting its name in the sidebar. Open an existing folder or return to a recent collection. A new installation uses a collection in Hitr's local application storage automatically.
+
+Use **Import** for cURL or an OpenAPI YAML/JSON file. cURL supports headers, query strings, JSON/text bodies, Basic authentication, and literal cookies. Unsupported options such as multipart uploads or proxy configuration produce an explicit error; Hitr does not silently drop them. The first newly imported request opens after import.
+
+The environment selector lets you change destinations and variables. **Manage** opens the environment list, where you can create or edit environments. Editing does not change the environment selected for sending. Variables use `{{name}}` references. Missing values are named in an error before anything is sent.
+
+## Return to your work
+
+Select **Notes** to return to notes, tasks, and reminders. They keep their existing content and behavior. Your selected API request and environment are remembered for the collection. A public untitled draft is kept locally.
+
+**History** is available before sending again. Each recorded response includes its original environment and time. Renaming a request changes its display name without breaking history.
+
+Use a request's actions menu to copy cURL, duplicate it as a draft, or move it to deleted files. Copying includes credentials only when you explicitly choose that action. Restore a deleted request or environment from Settings. Deleted notes continue to use the notebook's Undo action.
