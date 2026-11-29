@@ -2,6 +2,7 @@
 
 ## 0.3.0 (2026-11-29)
 
+- Adopt MIT with Commons Clause 1.0 to restrict resale while allowing personal and internal business use; preserve earlier MIT grants and third-party notices.
 - Preserve the floating notes launch and existing notes, reminders, task stacks, and notebook Undo.
 - Compose API requests as drafts without configuring credentials or choosing a folder first.
 - Send and copy the current editor state through shared request preparation.

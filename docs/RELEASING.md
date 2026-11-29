@@ -15,3 +15,5 @@ This release retains the existing ad-hoc macOS build. No Apple account, signing 
 The existing updater key remains a repository secret. Keep it unchanged so installed clients can continue verifying updates.
 
 Before release, check the floating notes launch, reminders and tasks, a public API request, environment management, history, and the Dock icon using the packaged app.
+
+Verify that `Contents/Resources/LICENSE` and `Contents/Resources/THIRD_PARTY_NOTICES.md` are included in the macOS app. Current Hitr terms restrict resale; earlier MIT-licensed code and third-party dependencies retain their original terms.

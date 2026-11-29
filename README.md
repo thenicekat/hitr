@@ -55,4 +55,8 @@ The note menu controls appearance, text size, stay-on-top behavior, the quick to
 
 ## Develop
 
-Built with Rust, Tauri, and Dioxus. See [development](docs/DEVELOPMENT.md) and [architecture](ARCHITECTURE.md). The project is open source under the [MIT license](LICENSE).
+Built with Rust, Tauri, and Dioxus. See [development](docs/DEVELOPMENT.md) and [architecture](ARCHITECTURE.md).
+
+Hitr is source-available under [MIT with Commons Clause 1.0](LICENSE). Personal and internal business use, modification, and free redistribution are permitted. Selling Hitr, or a paid product or service whose value derives entirely or substantially from Hitr, is restricted by the Commons Clause. This is not an OSI open-source license.
+
+Earlier MIT-licensed versions and third-party code retain their original permissions; see [third-party and legacy notices](THIRD_PARTY_NOTICES.md). The full license and notices are also included in the packaged app.
