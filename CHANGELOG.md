@@ -1,6 +1,6 @@
 # Release notes
 
-## Unreleased
+## 0.3.3 (2026-11-30)
 
 - Choose a remembered stacked or side-by-side API layout; narrow windows use the stacked view automatically.
 - Resize the request and response panels with the pointer or arrow keys in either layout.
