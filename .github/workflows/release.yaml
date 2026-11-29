@@ -72,7 +72,7 @@ jobs:
         with:
           tagName: ${{ github.ref_name }}
           releaseName: ${{ github.ref_name }}
-          releaseDraft: false
+          releaseDraft: true
           prerelease: false
           args: --target ${{ matrix.target }} --config src-tauri/tauri.release.conf.json
 
@@ -84,8 +84,19 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json assets \
+            | jq -e --arg dmg "hitr_${GITHUB_REF_NAME#v}_aarch64.dmg" '
+                [.assets[].name] as $assets |
+                [$dmg, "hitr_aarch64.app.tar.gz", "hitr_aarch64.app.tar.gz.sig", "latest.json"]
+                | all(. as $name | $assets | index($name) != null)
+              '
           gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --pattern latest.json
           jq -e --arg version "${GITHUB_REF_NAME#v}" '
             .version == $version and
             (.platforms["darwin-aarch64"] | .signature != "" and .signature != null and (.url | endswith(".app.tar.gz")))
           ' latest.json
+
+      - name: Publish verified release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false --latest
