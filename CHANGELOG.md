@@ -1,5 +1,11 @@
 # Release notes
 
+## 0.3.2 (2026-11-29)
+
+- Keep new tasks and the cursor visible when pressing Enter in a collapsed task stack.
+- Hide the reminder control on empty tasks unless a reminder is already set.
+- Put credential locking and light/dark controls in the API workspace top bar.
+
 ## 0.3.1 (2026-11-29)
 
 - Keep update checks and downloads working when one of GitHub's resolved download addresses is unreachable.
