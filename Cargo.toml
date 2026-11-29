@@ -41,4 +41,8 @@ codegen-units = 1
 lto = true
 opt-level = 3
 panic = "abort"
-strip = true
+# Preserve wasm-bindgen metadata; LLVM 23 removes it when stripping all symbols.
+strip = "debuginfo"
+
+[profile.release.package.hitr]
+strip = "symbols"
