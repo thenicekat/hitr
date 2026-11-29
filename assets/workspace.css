@@ -1,5 +1,7 @@
 /* API workspace: one navigation column, with the request and response given room. */
 .consumer-app .topbar { min-height: 52px; background: var(--bg); }
+.consumer-app .topbar-icon { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; padding: 6px; }
+.topbar-icon svg { width: 18px; height: 18px; }
 .consumer-app .brand { color: var(--fg); margin-right: 8px; }
 .workspace-name { color: var(--fg-mute); font-size: 12px; border-left: 1px solid var(--border); padding-left: 14px; }
 .consumer-app .main { grid-template-columns: minmax(235px, 280px) minmax(0, 1fr); }

@@ -318,6 +318,7 @@ pub fn App() -> Element {
     let mut toast = use_signal(|| None::<String>);
     let mut modal = use_signal(|| Modal::None);
     let mut editing_env = use_signal(|| None::<Env>);
+    let mut dark_theme = use_signal(|| false);
     let mut vault_locked = use_signal(|| true);
     let mut vault_exists = use_signal(|| false);
     let mut unlocking = use_signal(|| false);
@@ -602,6 +603,18 @@ pub fn App() -> Element {
         );
         spawn(async move {
             let mut events = document::eval(
+                r#"
+                await window.__TAURI__.event.listen('notes-preferences-changed', event => dioxus.send(event.payload.dark));
+                try { dioxus.send((await window.__TAURI__.core.invoke('load_notes_preferences')).dark); } catch (_) {}
+                await new Promise(() => {});
+            "#,
+            );
+            while let Ok(dark) = events.recv::<bool>().await {
+                dark_theme.set(dark);
+            }
+        });
+        spawn(async move {
+            let mut events = document::eval(
                 "window.addEventListener('hitr-vault-locked',()=>dioxus.send(true));await new Promise(()=>{});",
             );
             while events.recv::<bool>().await.is_ok() {
@@ -693,6 +706,32 @@ pub fn App() -> Element {
                 button { class: "btn ghost", title: "Return to notes, tasks, and reminders", onclick: move |_| { spawn(async move { if let Err(message) = api::open_notes_workspace().await { error.set(Some(message)); } }); }, "Notes" }
                 span { class: "workspace-name", "APIs" }
                 span { class: "sep" }
+                button {
+                    class: "btn ghost topbar-icon",
+                    title: if vault_locked() { "Unlock credentials" } else { "Lock credentials" },
+                    aria_label: if vault_locked() { "Unlock credentials" } else { "Lock credentials" },
+                    onclick: move |_| {
+                        if vault_locked() { unlocking.set(true); }
+                        else { spawn(async move { match api::vault_lock().await { Ok(()) => vault_locked.set(true), Err(message) => error.set(Some(message)) } }); }
+                    },
+                    svg { view_box: "0 0 24 24", fill: "none", stroke: "currentColor", stroke_width: "1.8", stroke_linecap: "round", stroke_linejoin: "round", "aria-hidden": "true",
+                        rect { x: "5", y: "10", width: "14", height: "11", rx: "2" }
+                        if vault_locked() { path { d: "M8 10V7a4 4 0 0 1 8 0v3" } } else { path { d: "M8 10V7a4 4 0 0 1 7.5-2" } }
+                        path { d: "M12 14v3" }
+                    }
+                }
+                button {
+                    class: "btn ghost topbar-icon",
+                    title: if dark_theme() { "Switch to light mode" } else { "Switch to dark mode" },
+                    aria_label: if dark_theme() { "Switch to light mode" } else { "Switch to dark mode" },
+                    onclick: move |_| { spawn(async move { match api::load_notes_preferences().await { Ok(mut prefs) => { prefs.dark = !prefs.dark; if let Err(message) = api::save_notes_preferences(&prefs).await { error.set(Some(message)); } }, Err(message) => error.set(Some(message)) } }); },
+                    svg { view_box: "0 0 24 24", fill: "none", stroke: "currentColor", stroke_width: "1.8", stroke_linecap: "round", stroke_linejoin: "round", "aria-hidden": "true",
+                        if dark_theme() {
+                            circle { cx: "12", cy: "12", r: "4" }
+                            path { d: "M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42" }
+                        } else { path { d: "M20.5 14A8.5 8.5 0 0 1 10 3.5 8.5 8.5 0 1 0 20.5 14Z" } }
+                    }
+                }
                 button { class: "btn ghost", aria_expanded: settings(), onclick: move |_| settings.toggle(), "Settings" }
             }
             if let Some(message) = error() { div { class: "workspace-message error", role: "alert", span { "{message}" } button { class: "btn ghost", onclick: move |_| error.set(None), "Dismiss" } } }
@@ -790,15 +829,12 @@ pub fn App() -> Element {
                     button { class: "btn", onclick: move |_| { settings.set(false); spawn(async move { if let Err(message) = api::open_notes_workspace().await { error.set(Some(message)); } }); }, "Open notes" }
                     h4 { "Credentials" }
                     p { "Saved credentials are encrypted on this Mac. They lock after 15 minutes without activity. Public requests work while locked." }
-                    button { class: "btn", onclick: move |_| { if vault_locked() { unlocking.set(true); settings.set(false); } else { spawn(async move { if api::vault_lock().await.is_ok() { vault_locked.set(true); } }); } }, if vault_locked() { "Unlock credentials…" } else { "Lock credentials" } }
                     h4 { "Local data" }
                     label { class: "setting-check", input { r#type: "checkbox", checked: preferences().history_enabled, onchange: move |event| { let enabled = event.checked(); spawn(async move { match api::set_history_enabled(enabled).await { Ok(()) => preferences.write().history_enabled = enabled, Err(message) => error.set(Some(message)) } }); } } "Keep response history" }
                     p { "History keeps 20 responses per saved request. Known credentials are redacted; other API data may be sensitive. History files are not encrypted." }
                     button { class: "btn", onclick: move |_| { spawn(async move { match api::export_backup().await { Ok(Some(_)) => toast.set(Some("Backup exported. Credentials and response history are excluded.".into())), Err(message) => error.set(Some(message)), _ => {} } }); }, "Export collection and notes…" }
                     button { class: "btn", onclick: move |_| { spawn(async move { match api::restore_deleted_file().await { Ok(_) => { load_all.call(()); toast.set(Some("Deleted file restored".into())); }, Err(message) => error.set(Some(message)) } }); }, "Restore last deleted file" }
                     button { class: "btn", onclick: move |_| load_all.call(()), "Reload collection" }
-                    h4 { "Appearance" }
-                    button { class: "btn", onclick: move |_| { spawn(async move { if let Ok(mut prefs) = api::load_notes_preferences().await { prefs.dark = !prefs.dark; if let Err(message) = api::save_notes_preferences(&prefs).await { error.set(Some(message)); } } }); }, "Switch light / dark" }
                     h4 { "Integrations" }
                     button { id: "mcp-help-toolbar", class: "btn", onclick: move |_| { settings.set(false); mcp_help_open.set(true); }, "Agent access (MCP)…" }
                     p { class: "muted", "Keyboard: ⌘N draft · ⌘K find · ⌘Enter send · ⌘S save · Esc close dialog" }
