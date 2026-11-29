@@ -116,7 +116,7 @@ function decorate() {
       trailingBreak = node;
     }
     if (remind.nextSibling !== trailingBreak) line.insertBefore(remind, trailingBreak);
-    remind.hidden = done;
+    remind.hidden = done || (!line.dataset.remindAt && !noteContent.plain(line.innerHTML).trim());
     remind.textContent = reminderLabel(line);
     remind.setAttribute('aria-label', `Remind me about ${noteContent.plain(line.innerHTML).split('\n')[0] || 'this line'}`);
     remind.title = line.dataset.remindAt ? new Date(Number(line.dataset.remindAt)).toLocaleString() : 'Set a subtle reminder';
@@ -319,6 +319,29 @@ root.addEventListener('keydown', event => {
     toggleTask();
   }
   const line = lineAtCursor();
+  // A browser-created sibling inherits stack attributes and becomes hidden.
+  // Split explicitly after the collapsed stack so the new caret stays visible.
+  const selection = window.getSelection();
+  if (event.key === 'Enter' && !event.shiftKey && !event.isComposing &&
+      line?.dataset.stackId && !expandedStacks.has(line.dataset.stackId) &&
+      noteContent.plain(line.innerHTML).trim() && selection?.isCollapsed &&
+      line.contains(selection.anchorNode)) {
+    event.preventDefault();
+    const range = selection.getRangeAt(0).cloneRange();
+    range.setEnd(line, line.childNodes.length);
+    const remainder = range.extractContents();
+    remainder.querySelectorAll('[data-editor-ui]').forEach(element => element.remove());
+    const next = document.createElement('div');
+    next.dataset.taskId = newId();
+    next.append(remainder);
+    if (!next.hasChildNodes()) next.append(document.createElement('br'));
+    const stackLines = [...root.querySelectorAll('[data-task-id][data-stack-id]')]
+      .filter(item => item.dataset.stackId === line.dataset.stackId);
+    stackLines[stackLines.length - 1].after(next);
+    notify();
+    putCaret(next);
+    return;
+  }
   if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && line?.dataset.taskId && !noteContent.plain(line.innerHTML).trim()) {
     event.preventDefault();
     clearTask(line);
