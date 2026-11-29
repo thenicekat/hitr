@@ -1,6 +1,6 @@
 [package]
 name = "hitr"
-version = "0.2.12"
+version = "0.3.0"
 description = "Private API requests, notes, tasks, and quiet reminders"
 authors = ["Hitr contributors"]
 edition = "2021"

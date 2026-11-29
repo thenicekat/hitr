@@ -1,6 +1,6 @@
 # Release notes
 
-## Unreleased
+## 0.3.0 (2026-11-29)
 
 - Preserve the floating notes launch and existing notes, reminders, task stacks, and notebook Undo.
 - Compose API requests as drafts without configuring credentials or choosing a folder first.
