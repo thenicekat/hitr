@@ -1,5 +1,10 @@
 # Release notes
 
+## 0.3.1 (2026-11-29)
+
+- Keep update checks and downloads working when one of GitHub's resolved download addresses is unreachable.
+- Show clearer messages for update connection failures and timeouts.
+
 ## 0.3.0 (2026-11-29)
 
 - Adopt MIT with Commons Clause 1.0 to restrict resale while allowing personal and internal business use; preserve earlier MIT grants and third-party notices.
