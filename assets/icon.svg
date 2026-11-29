@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- Opaque, full-bleed background: macOS supplies its own corner treatment. -->
+  <rect width="1024" height="1024" fill="#111216"/>
+  <g transform="translate(512 512) rotate(-13) translate(-512 -512)" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M290 646V359a69 69 0 0 1 69-69h326" stroke="#f4b439" stroke-width="42"/>
+    <path d="M367 701V426a69 69 0 0 1 69-69h326" stroke="#d9d3c7" stroke-width="42"/>
+    <rect x="444" y="434" width="370" height="327" rx="58" stroke="#fff1dc" stroke-width="42"/>
+  </g>
+</svg>
