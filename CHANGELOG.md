@@ -1,5 +1,9 @@
 # Release notes
 
+## Unreleased
+
+- Add web links to notes with the Link button or ⌘K; paste a web address to insert a link, and ⌘-click to open it in your default browser.
+
 ## 0.3.3 (2026-11-30)
 
 - Choose a remembered stacked or side-by-side API layout; narrow windows use the stacked view automatically.

@@ -853,6 +853,30 @@ fn reveal_collection(app: AppHandle, state: State<AppState>) -> Result<(), Strin
         .map_err(|e| e.to_string())
 }
 
+fn note_link_url(value: &str) -> Result<url::Url, String> {
+    let value = value.trim();
+    let parsed = url::Url::parse(value).map_err(|_| "Enter a complete HTTP or HTTPS URL.")?;
+    if !matches!(parsed.scheme(), "http" | "https")
+        || parsed.host_str().is_none()
+        || !value
+            .to_ascii_lowercase()
+            .starts_with(&format!("{}://", parsed.scheme()))
+        || value.chars().any(|c| c.is_whitespace() || c.is_control())
+    {
+        return Err("Enter a complete HTTP or HTTPS URL.".into());
+    }
+    Ok(parsed)
+}
+
+#[tauri::command]
+fn open_note_link(app: AppHandle, url: String) -> Result<(), String> {
+    use tauri_plugin_opener::OpenerExt;
+    let url = note_link_url(&url)?;
+    app.opener()
+        .open_url(url.as_str(), None::<&str>)
+        .map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 async fn export_backup(
     app: AppHandle,
@@ -1263,6 +1287,7 @@ pub fn run() {
             restore_deleted_file,
             export_backup,
             reveal_collection,
+            open_note_link,
             touch_vault,
             load_history,
             clear_history,
@@ -1275,7 +1300,34 @@ pub fn run() {
 
 #[cfg(test)]
 mod notes_tests {
-    use super::{read_note, write_note};
+    use super::{note_link_url, read_note, write_note};
+
+    #[test]
+    fn note_links_only_open_complete_web_addresses() {
+        for input in [
+            "https://example.com/docs?q=rust#notes",
+            "http://localhost:3000",
+            " HTTPS://example.com/ ",
+        ] {
+            assert!(note_link_url(input).is_ok(), "{input}");
+        }
+        for input in [
+            "javascript:alert(1)",
+            "data:text/html,test",
+            "file:///tmp/note",
+            "mailto:me@example.com",
+            "//example.com",
+            "/docs",
+            "https:example.com",
+            "https:/example.com",
+            "https://",
+            "https://example.com/hello world",
+            "https://exam\nple.com",
+            "https://example.com/\u{7f}",
+        ] {
+            assert!(note_link_url(input).is_err(), "{input:?}");
+        }
+    }
 
     #[test]
     fn migrates_plain_text_without_interpreting_markup() {

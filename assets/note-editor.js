@@ -66,6 +66,9 @@ function reminderLabel(line) {
 }
 
 function decorate() {
+  for (const anchor of root.querySelectorAll('a[href]')) {
+    anchor.title = `${anchor.getAttribute('href')} — ⌘-click to open in your browser`;
+  }
   const seen = new Map();
   for (const line of root.querySelectorAll('[data-task-id]')) {
     // Enter can clone block attributes. Keep the reminder on the original
@@ -241,14 +244,100 @@ function reveal() {
   putCaret(line);
 }
 
+function insertLink(url, label) {
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.textContent = label;
+  document.execCommand('insertHTML', false, anchor.outerHTML);
+}
+
+function openLinkEditor() {
+  closePopup();
+  const selection = window.getSelection();
+  const range = selection?.rangeCount && root.contains(selection.getRangeAt(0).commonAncestorContainer)
+    ? selection.getRangeAt(0).cloneRange() : document.createRange();
+  if (!root.contains(range.commonAncestorContainer)) {
+    range.selectNodeContents(root); range.collapse(false);
+  }
+  const node = range.startContainer;
+  const existing = (node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement)?.closest('a');
+  const anchor = existing && root.contains(existing) ? existing : null;
+  if (anchor) range.selectNodeContents(anchor);
+  const restore = () => { root.focus(); selection.removeAllRanges(); selection.addRange(range); };
+  const popup = document.createElement('form');
+  popup.className = 'reminder-popover link-popover';
+  popup.setAttribute('role', 'dialog');
+  popup.setAttribute('aria-label', anchor ? 'Edit link' : 'Add link');
+  const heading = document.createElement('strong');
+  heading.textContent = anchor ? 'Edit link' : 'Add link';
+  const label = document.createElement('label');
+  label.htmlFor = 'note-link-url'; label.textContent = 'Web address';
+  const input = document.createElement('input');
+  input.id = 'note-link-url'; input.type = 'url'; input.required = true;
+  input.placeholder = 'https://example.com'; input.value = anchor?.getAttribute('href') || '';
+  input.autocomplete = 'off'; input.spellcheck = false;
+  const hint = document.createElement('p');
+  hint.id = 'note-link-hint'; hint.textContent = 'Use an HTTP or HTTPS address. ⌘-click a link to open it in your browser.';
+  input.setAttribute('aria-describedby', hint.id);
+  const actions = document.createElement('div');
+  actions.className = 'reminder-popover-actions';
+  const cancel = document.createElement('button');
+  cancel.type = 'button'; cancel.textContent = 'Cancel';
+  cancel.addEventListener('click', () => { closePopup(); restore(); });
+  if (anchor) {
+    const remove = document.createElement('button');
+    remove.type = 'button'; remove.textContent = 'Remove link';
+    remove.addEventListener('click', () => {
+      restore(); document.execCommand('unlink'); closePopup(); notify();
+    });
+    actions.append(remove);
+  }
+  const save = document.createElement('button');
+  save.type = 'submit'; save.textContent = 'Save link';
+  const validate = () => { save.disabled = !noteContent.webLink(input.value); };
+  input.addEventListener('input', validate); validate();
+  popup.addEventListener('submit', event => {
+    event.preventDefault();
+    const url = noteContent.webLink(input.value);
+    if (!url || !root.isConnected) return;
+    restore();
+    if (range.collapsed) insertLink(url, input.value.trim());
+    else document.execCommand('createLink', false, url);
+    closePopup(); notify();
+  });
+  popup.addEventListener('keydown', event => {
+    if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closePopup(); restore(); }
+    if (event.key === 'Tab') {
+      const controls = [...popup.querySelectorAll('input,button:not(:disabled)')];
+      const first = controls[0], last = controls.at(-1);
+      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+    }
+  });
+  actions.append(cancel, save); popup.append(heading, label, input, hint, actions);
+  popupHost.replaceChildren(popup); input.focus(); input.select();
+}
+
 root.addEventListener('input', notify);
 root.addEventListener('paste', event => {
   event.preventDefault();
-  document.execCommand('insertText', false, event.clipboardData.getData('text/plain'));
+  const text = event.clipboardData.getData('text/plain');
+  const url = noteContent.webLink(text);
+  if (url) {
+    if (window.getSelection()?.isCollapsed) insertLink(url, text.trim());
+    else document.execCommand('createLink', false, url);
+  } else document.execCommand('insertText', false, text);
   notify();
 });
 root.addEventListener('drop', event => event.preventDefault());
 root.addEventListener('click', event => {
+  const anchor = event.target.closest('a');
+  if (anchor && root.contains(anchor)) {
+    event.preventDefault();
+    const url = noteContent.webLink(anchor.getAttribute('href'));
+    if (url && (event.metaKey || event.ctrlKey)) dioxus.send({ open_link: url });
+    return;
+  }
   const button = event.target.closest('[data-action]');
   const line = button?.closest('[data-task-id]');
   if (!line) { closePopup(); return; }
@@ -314,6 +403,9 @@ function toggleTask() {
 }
 
 root.addEventListener('keydown', event => {
+  if ((event.metaKey || event.ctrlKey) && !event.shiftKey && event.key.toLowerCase() === 'k') {
+    event.preventDefault(); openLinkEditor(); return;
+  }
   if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key.toLowerCase() === 'l') {
     event.preventDefault();
     toggleTask();
@@ -353,6 +445,7 @@ toolbar.addEventListener('mousedown', event => { if (event.target.closest('butto
 toolbar.addEventListener('click', event => {
   const button = event.target.closest('button');
   if (!button) return;
+  if (button.dataset.action === 'link') { openLinkEditor(); return; }
   if (button.dataset.action === 'task') { toggleTask(); return; }
   if (button.dataset.action === 'stack') { createStack(); return; }
   if (button.dataset.action === 'remind') { openReminder(ensureLine()); return; }

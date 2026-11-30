@@ -546,6 +546,7 @@ pub fn Notes() -> Element {
                                     });
                                 },
                                 reveal: reveal_line(),
+                                on_error: move |message| window_error.set(Some(message)),
                                 on_change: move |(id, change): (String, EditorChange)| {
                                     if !*ready.peek() || id != *active_id.peek() {
                                         return;
@@ -635,6 +636,13 @@ struct EditorChange {
     lines: Vec<ActionLine>,
 }
 
+#[derive(serde::Deserialize)]
+#[serde(untagged)]
+enum EditorEvent {
+    Change(EditorChange),
+    OpenLink { open_link: String },
+}
+
 #[component]
 fn NoteEditor(
     id: String,
@@ -645,6 +653,7 @@ fn NoteEditor(
     on_toggle_completed: EventHandler<()>,
     reveal: Option<String>,
     on_change: EventHandler<(String, EditorChange)>,
+    on_error: EventHandler<String>,
 ) -> Element {
     rsx! {
         div {
@@ -669,6 +678,17 @@ fn NoteEditor(
                 title: "Underline (⌘U)",
                 aria_label: "Underline",
                 u { "U" }
+            }
+            button {
+                "data-action": "link",
+                title: "Add or edit a link (⌘K)",
+                aria_label: "Add or edit a link",
+                svg {
+                    width: "15", height: "15", view_box: "0 0 24 24",
+                    fill: "none", stroke: "currentColor", stroke_width: "1.6",
+                    stroke_linecap: "round", stroke_linejoin: "round", "aria-hidden": "true",
+                    path { d: "M10 13a5 5 0 0 0 7 .1l3-3a5 5 0 0 0-7-7l-2 2M14 11a5 5 0 0 0-7-.1l-3 3a5 5 0 0 0 7 7l2-2" }
+                }
             }
             span { class: "format-separator" }
             button {
@@ -752,8 +772,17 @@ fn NoteEditor(
                         ),
                     );
                     let _ = editor.send(initial);
-                    while let Ok(change) = editor.recv::<EditorChange>().await {
-                        on_change.call((id.clone(), change));
+                    while let Ok(event) = editor.recv::<EditorEvent>().await {
+                        match event {
+                            EditorEvent::Change(change) => on_change.call((id.clone(), change)),
+                            EditorEvent::OpenLink { open_link } => {
+                                spawn(async move {
+                                    if let Err(message) = api::open_note_link(&open_link).await {
+                                        on_error.call(format!("Couldn't open link: {message}"));
+                                    }
+                                });
+                            }
+                        }
                     }
                 });
             },

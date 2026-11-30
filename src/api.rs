@@ -384,6 +384,13 @@ pub async fn open_notes_workspace() -> Result<(), String> {
 pub async fn collection_preferences() -> Result<CollectionPreferences, String> {
     call("collection_preferences", Empty {}).await
 }
+pub async fn open_note_link(url: &str) -> Result<(), String> {
+    #[derive(Serialize)]
+    struct Args<'a> {
+        url: &'a str,
+    }
+    call_unit("open_note_link", Args { url }).await
+}
 pub async fn save_collection_session(session: &CollectionSession) -> Result<(), String> {
     #[derive(Serialize)]
     struct Args<'a> {
