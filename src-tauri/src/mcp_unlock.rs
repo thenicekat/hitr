@@ -63,6 +63,8 @@ impl PromptUi for DesktopUi {
         .minimizable(false)
         .maximizable(false)
         .center()
+        .visible(false)
+        .focused(false)
         .build()
         .map_err(|_| "Could not open Hitr's unlock window. Unlock in the desktop app instead.")?;
         let prompts = self.0.state::<Arc<UnlockPrompt>>().inner().clone();
@@ -74,12 +76,23 @@ impl PromptUi for DesktopUi {
                 prompts.finish(id, Outcome::Cancelled);
             }
         });
-        window
-            .show()
-            .map_err(|_| "Could not show Hitr's unlock window.")?;
-        window
-            .set_focus()
-            .map_err(|_| "Could not focus Hitr's unlock window.")
+        #[cfg(target_os = "macos")]
+        {
+            if crate::utility_panel::show_unlock(&window).is_err() {
+                let _ = window.close();
+                return Err("Could not show Hitr's unlock window.");
+            }
+            Ok(())
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            window
+                .show()
+                .map_err(|_| "Could not show Hitr's unlock window.")?;
+            window
+                .set_focus()
+                .map_err(|_| "Could not focus Hitr's unlock window.")
+        }
     }
 
     fn close(&self, id: u64) {

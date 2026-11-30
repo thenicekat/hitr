@@ -24,13 +24,13 @@ pub mod mcp;
 mod mcp_inputs;
 mod mcp_unlock;
 mod model;
-#[cfg(target_os = "macos")]
-mod notes_panel;
 mod notes_store;
 mod notes_window;
 mod openapi;
 mod recovery;
 mod updates;
+#[cfg(target_os = "macos")]
+mod utility_panel;
 mod vault;
 mod workspace;
 
@@ -1127,7 +1127,7 @@ fn set_notes_always_on_top(notes: &tauri::WebviewWindow, enabled: bool) -> Resul
 
 fn configure_notes_window(notes: &tauri::WebviewWindow) -> Result<(), String> {
     #[cfg(target_os = "macos")]
-    notes_panel::configure(notes)?;
+    utility_panel::configure(notes)?;
     let preferences = load_notes_preferences().unwrap_or_default();
     set_notes_always_on_top(notes, preferences.always_on_top)
 }
