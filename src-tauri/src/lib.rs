@@ -22,6 +22,7 @@ mod loader;
 #[cfg(unix)]
 pub mod mcp;
 mod mcp_inputs;
+mod mcp_unlock;
 mod model;
 #[cfg(target_os = "macos")]
 mod notes_panel;
@@ -247,33 +248,66 @@ fn set_mcp_enabled(
 }
 
 #[tauri::command]
-async fn vault_unlock(state: State<'_, AppState>, password: String) -> Result<(), String> {
+async fn vault_unlock(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+    prompts: State<'_, Arc<mcp_unlock::UnlockPrompt>>,
+    password: String,
+) -> Result<(), String> {
+    let prompt_id = mcp_unlock::window_id(&window);
+    if let Some(id) = prompt_id {
+        if !prompts.active(id) || !vault::vault_exists() {
+            return Err(
+                "This unlock request has ended. Ask the agent to request another unlock.".into(),
+            );
+        }
+    }
     let secret = SecretString::from(password);
     let password_for_worker = secret.clone();
     let data = tokio::task::spawn_blocking(move || {
         if vault::vault_exists() {
             vault::read_encrypted(&password_for_worker).map(Some)
+        } else if prompt_id.is_some() {
+            Err("Create a vault in the Hitr desktop app before requesting an unlock.".into())
         } else {
             Ok(None)
         }
     })
     .await
     .map_err(|_| "Vault unlock task failed.".to_string())??;
-    let mut cache = state.vault.cache.lock().unwrap();
-    *state.vault.password.lock().unwrap() = Some(secret);
-    *cache = data;
-    state
-        .vault
-        .last_used
-        .store(http::now_ms(), std::sync::atomic::Ordering::Relaxed);
+    prompts.commit_unlock(prompt_id, || {
+        let mut cache = state.vault.cache.lock().unwrap();
+        *state.vault.password.lock().unwrap() = Some(secret);
+        *cache = data;
+        state
+            .vault
+            .last_used
+            .store(http::now_ms(), std::sync::atomic::Ordering::Relaxed);
+    })?;
+    let _ = app.emit("vault-unlocked", ());
     Ok(())
 }
 
 #[tauri::command]
-fn vault_lock(state: State<AppState>) {
-    let mut cache = state.vault.cache.lock().unwrap();
-    *state.vault.password.lock().unwrap() = None;
-    *cache = None;
+async fn cancel_vault_unlock(
+    window: tauri::WebviewWindow,
+    prompts: State<'_, Arc<mcp_unlock::UnlockPrompt>>,
+) -> Result<(), String> {
+    let id = mcp_unlock::window_id(&window).ok_or("Invalid unlock window")?;
+    prompts.finish(id, mcp_unlock::Outcome::Cancelled);
+    let _ = window.close();
+    Ok(())
+}
+
+#[tauri::command]
+fn vault_lock(state: State<AppState>, prompts: State<'_, Arc<mcp_unlock::UnlockPrompt>>) {
+    prompts.cancel_if(mcp_unlock::Outcome::AccessChanged, || {
+        let mut cache = state.vault.cache.lock().unwrap();
+        *state.vault.password.lock().unwrap() = None;
+        *cache = None;
+        true
+    });
     #[cfg(unix)]
     state.mcp_access.revoke();
 }
@@ -1135,6 +1169,7 @@ pub fn run() {
 
     tauri::Builder::default()
         .manage(notes_window::NotesPlacement::default())
+        .manage(Arc::new(mcp_unlock::UnlockPrompt::default()))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .setup(move |app| {
@@ -1180,7 +1215,9 @@ pub fn run() {
                 #[cfg(unix)]
                 mcp_status: Mutex::new(mcp::Status::Disabled),
                 #[cfg(unix)]
-                mcp_access: Arc::new(mcp::Access::load()),
+                mcp_access: Arc::new(mcp::Access::load(
+                    app.state::<Arc<mcp_unlock::UnlockPrompt>>().inner().clone(),
+                )),
             });
             #[cfg(unix)]
             if app.state::<AppState>().mcp_access.enabled() {
@@ -1196,10 +1233,24 @@ pub fn run() {
                         .last_used
                         .load(std::sync::atomic::Ordering::Relaxed);
                     if http::now_ms().saturating_sub(last) > 15 * 60 * 1000 {
-                        let mut cache = state.vault.cache.lock().unwrap();
-                        let mut password = state.vault.password.lock().unwrap();
-                        if password.take().is_some() {
-                            *cache = None;
+                        let prompts = handle.state::<Arc<mcp_unlock::UnlockPrompt>>();
+                        let locked = prompts.cancel_if(mcp_unlock::Outcome::AccessChanged, || {
+                            let mut cache = state.vault.cache.lock().unwrap();
+                            let mut password = state.vault.password.lock().unwrap();
+                            let last = state
+                                .vault
+                                .last_used
+                                .load(std::sync::atomic::Ordering::Relaxed);
+                            if http::now_ms().saturating_sub(last) > 15 * 60 * 1000
+                                && password.take().is_some()
+                            {
+                                *cache = None;
+                                true
+                            } else {
+                                false
+                            }
+                        });
+                        if locked {
                             #[cfg(unix)]
                             state.mcp_access.revoke();
                             let _ = handle.emit("vault-locked", ());
@@ -1236,6 +1287,7 @@ pub fn run() {
             updates::check_update,
             updates::install_update,
             vault_unlock,
+            cancel_vault_unlock,
             vault_lock,
             get_secret,
             set_secret,

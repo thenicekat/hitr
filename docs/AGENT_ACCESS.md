@@ -3,10 +3,11 @@
 1. Open **Settings → Agent access (MCP)** in APIs and turn on **Enable MCP**. The setting is off by default and is remembered across launches. Previous per-request grant files do not enable this setting.
 2. Under **Allowed environments**, explicitly select the environments MCP may use. None are allowed by default; selections are saved for each environment file.
 3. Select the **Copy configuration** icon and add the copied configuration to your MCP client. Set the server command to the installed Hitr executable and pass `mcp` as its argument.
-4. Keep Hitr open and unlock its vault. Both MCP tools pause when the vault locks or MCP is disabled.
+4. Keep Hitr open and unlock its vault. Request tools pause when the vault locks or MCP is disabled. When locked, the agent can call `request_unlock` to open Hitr's password window. Enter your password only in Hitr, never in agent chat. Unlocking applies to all connected MCP clients in your allowed environments.
 
 | Tool | What it does |
 | --- | --- |
+| `request_unlock` | Opens Hitr's desktop password window and waits up to 45 seconds. Returns an unlock outcome; retry the original call after `unlocked`. Cancelling or timing out leaves the vault locked. Concurrent callers share one prompt. |
 | `search_requests` | Finds saved requests by name, ID, or method and returns each request's `input_schema` and the available environments. Send an empty query to browse. Pass back `next_offset` as `offset` to get another page. |
 | `send_request` | Runs a saved request by its exact ID with an allowed environment and optional `inputs`. |
 

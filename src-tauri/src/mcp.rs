@@ -1,6 +1,6 @@
 //! Local stdio MCP bridge. The desktop process owns the vault and HTTP client.
 
-use crate::{mcp_inputs, model, vault::VaultState, AppState};
+use crate::{mcp_inputs, mcp_unlock, model, vault::VaultState, AppState};
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{CallToolResult, ContentBlock};
 use rmcp::{schemars, tool, tool_router, ServiceExt};
@@ -33,6 +33,7 @@ pub(super) struct Access {
     full_response: Mutex<bool>,
     allowed_envs: Mutex<Result<Vec<String>, String>>,
     revoked: watch::Sender<()>,
+    unlock: Arc<mcp_unlock::UnlockPrompt>,
 }
 
 impl Access {
@@ -42,11 +43,13 @@ impl Access {
             full_response: Mutex::new(false),
             allowed_envs: Mutex::new(Ok(Vec::new())),
             revoked: watch::channel(()).0,
+            unlock: Arc::new(mcp_unlock::UnlockPrompt::default()),
         }
     }
 
-    pub(super) fn load() -> Self {
-        let access = Self::new(enabled_path().is_ok_and(|path| path.is_file()));
+    pub(super) fn load(unlock: Arc<mcp_unlock::UnlockPrompt>) -> Self {
+        let mut access = Self::new(enabled_path().is_ok_and(|path| path.is_file()));
+        access.unlock = unlock;
         *access.full_response.lock().unwrap() =
             full_response_path().is_ok_and(|path| path.is_file());
         *access.allowed_envs.lock().unwrap() = (|| -> io::Result<Vec<String>> {
@@ -142,6 +145,8 @@ impl Access {
     }
 
     pub(super) fn revoke(&self) {
+        self.unlock
+            .finish_current(mcp_unlock::Outcome::AccessChanged);
         self.revoked.send_modify(|_| {});
     }
 }
@@ -153,9 +158,11 @@ struct Broker {
     collection: Arc<Mutex<Option<model::Collection>>>,
     client: reqwest::Client,
     requests: Arc<Semaphore>,
+    unlock: Arc<mcp_unlock::UnlockPrompt>,
+    unlock_ui: Arc<dyn mcp_unlock::PromptUi>,
 }
 
-const LOCKED: &str = "Unlock the vault in the Hitr desktop app first.";
+const LOCKED: &str = "Unlock the vault with request_unlock. Enter your password only in the Hitr desktop window, never in chat.";
 const NO_COLLECTION: &str = "Load a collection in the Hitr desktop app first.";
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -183,8 +190,22 @@ struct SendRequest {
     inputs: mcp_inputs::Inputs,
 }
 
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct RequestUnlock {}
+
 #[tool_router(server_handler)]
 impl Broker {
+    #[tool(
+        description = "Ask Hitr to open its desktop password window and wait up to 45 seconds for the user. Takes no password or other inputs. Never ask for a password in chat. On unlocked, retry the original tool call; no API request is sent by this tool."
+    )]
+    async fn request_unlock(
+        &self,
+        Parameters(_input): Parameters<RequestUnlock>,
+    ) -> CallToolResult {
+        tool_result(self.unlock_vault(mcp_unlock::WAIT).await)
+    }
+
     #[tool(
         description = "Find saved requests, their input schemas, and environments in Hitr’s active collection. Requires an unlocked vault."
     )]
@@ -208,6 +229,55 @@ fn tool_result(result: Result<Value, &'static str>) -> CallToolResult {
 }
 
 impl Broker {
+    async fn unlock_vault(&self, duration: Duration) -> Result<Value, &'static str> {
+        let mut revoked = self.access.revoked.subscribe();
+        if !self.access.enabled() {
+            return Err("Enable MCP in the Hitr desktop app first.");
+        }
+        if self.vault.password.lock().unwrap().is_some() {
+            return Ok(json!({"status": "unlocked"}));
+        }
+        let mut request = self.unlock.begin(self.unlock_ui.clone());
+        if revoked.has_changed().unwrap_or(true) || !self.access.enabled() {
+            self.unlock
+                .finish(request.id, mcp_unlock::Outcome::AccessChanged);
+            return Err("MCP access changed. Check Hitr settings before trying again.");
+        }
+        if let Err(error) = request.show() {
+            self.unlock
+                .finish(request.id, mcp_unlock::Outcome::Unavailable);
+            return Err(error);
+        }
+        // Also cover an unlock completed in another Hitr window during setup.
+        if self.vault.password.lock().unwrap().is_some() {
+            self.unlock
+                .finish(request.id, mcp_unlock::Outcome::Unlocked);
+        }
+        let outcome = tokio::select! {
+            biased;
+            _ = revoked.changed() => {
+                self.unlock.finish(request.id, mcp_unlock::Outcome::AccessChanged);
+                mcp_unlock::Outcome::AccessChanged
+            }
+            outcome = request.wait(duration) => outcome,
+        };
+        // A completed prompt is not an authorization grant: check live state again.
+        if !self.access.enabled() {
+            return Err("Enable MCP in the Hitr desktop app first.");
+        }
+        if outcome == mcp_unlock::Outcome::Unlocked && self.vault.password.lock().unwrap().is_none()
+        {
+            return Err(LOCKED);
+        }
+        Ok(json!({"status": outcome, "message": match outcome {
+            mcp_unlock::Outcome::Unlocked => "Vault unlocked. Retry the original tool call.",
+            mcp_unlock::Outcome::TimedOut => "Unlock timed out. Call request_unlock again if the user wants to continue.",
+            mcp_unlock::Outcome::Cancelled => "The user cancelled. The vault remains locked; do not retry without their request.",
+            mcp_unlock::Outcome::AccessChanged => "MCP access changed. Check Hitr settings before trying again.",
+            _ => "Could not open the unlock prompt. Unlock in the Hitr desktop app.",
+        }}))
+    }
+
     fn check_access(&self) -> Result<(), &'static str> {
         if !self.access.enabled() {
             return Err("Enable MCP in the Hitr desktop app first.");
@@ -626,6 +696,8 @@ async fn serve(app: &AppHandle) -> Result<(), String> {
         collection: state.collection.clone(),
         client,
         requests: Arc::new(Semaphore::new(4)),
+        unlock: app.state::<Arc<mcp_unlock::UnlockPrompt>>().inner().clone(),
+        unlock_ui: Arc::new(mcp_unlock::DesktopUi(app.clone())),
     };
     let (_lock, listener) = listen(&dir).map_err(|err| err.to_string())?;
     *state.mcp_status.lock().unwrap() = Status::Ready;
@@ -886,6 +958,26 @@ mod tests {
         assert_eq!(server.join().unwrap().len(), 6);
     }
 
+    #[derive(Default)]
+    struct TestPromptUi {
+        shown: Mutex<Vec<u64>>,
+        closed: Mutex<Vec<u64>>,
+        fail: bool,
+    }
+    impl mcp_unlock::PromptUi for TestPromptUi {
+        fn show(&self, id: u64) -> Result<(), &'static str> {
+            self.shown.lock().unwrap().push(id);
+            if self.fail {
+                Err("Could not open unlock window.")
+            } else {
+                Ok(())
+            }
+        }
+        fn close(&self, id: u64) {
+            self.closed.lock().unwrap().push(id);
+        }
+    }
+
     fn fixture() -> Broker {
         let collection = model::Collection {
             requests: vec![model::Request {
@@ -925,13 +1017,193 @@ mod tests {
             Some(age::secrecy::SecretString::from("fixture".to_owned()));
         let access = Access::new(true);
         *access.allowed_envs.lock().unwrap() = Ok(vec!["/test/environments/sandbox.yml".into()]);
+        let unlock = access.unlock.clone();
         Broker {
             access: Arc::new(access),
             vault,
             collection: Arc::new(Mutex::new(Some(collection))),
             client: http_client_builder().build().unwrap(),
             requests: Arc::new(Semaphore::new(1)),
+            unlock,
+            unlock_ui: Arc::new(TestPromptUi::default()),
         }
+    }
+
+    fn locked_fixture() -> (Broker, Arc<TestPromptUi>) {
+        let mut broker = fixture();
+        *broker.vault.password.lock().unwrap() = None;
+        let ui = Arc::new(TestPromptUi::default());
+        broker.unlock_ui = ui.clone();
+        (broker, ui)
+    }
+
+    async fn shown(ui: &TestPromptUi) -> u64 {
+        tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                if let Some(id) = ui.shown.lock().unwrap().first().copied() {
+                    return id;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn unlock_is_a_noop_when_unlocked_and_is_blocked_when_disabled() {
+        let mut broker = fixture();
+        let ui = Arc::new(TestPromptUi::default());
+        broker.unlock_ui = ui.clone();
+        assert_eq!(
+            broker.unlock_vault(Duration::ZERO).await.unwrap()["status"],
+            "unlocked"
+        );
+        *broker.access.enabled.lock().unwrap() = false;
+        assert!(broker
+            .unlock_vault(Duration::ZERO)
+            .await
+            .unwrap_err()
+            .contains("Enable MCP"));
+        assert!(ui.shown.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn desktop_unlock_returns_only_the_outcome_and_does_not_replay_requests() {
+        let (broker, ui) = locked_fixture();
+        let caller = broker.clone();
+        let task = tokio::spawn(async move { caller.unlock_vault(Duration::from_secs(2)).await });
+        let id = shown(&ui).await;
+        assert_eq!(
+            broker
+                .search(Search {
+                    query: String::new(),
+                    offset: 0
+                })
+                .unwrap_err(),
+            LOCKED
+        );
+        broker
+            .unlock
+            .commit_unlock(Some(id), || {
+                *broker.vault.password.lock().unwrap() = Some(age::secrecy::SecretString::from(
+                    "test-only-password".to_owned(),
+                ));
+            })
+            .unwrap();
+        let result = task.await.unwrap().unwrap();
+        assert_eq!(result["status"], "unlocked");
+        assert!(result["message"].as_str().unwrap().contains("Retry"));
+        assert!(!result.to_string().contains("test-only-password"));
+        assert!(result.get("body").is_none());
+        assert_eq!(*ui.closed.lock().unwrap(), vec![id]);
+    }
+
+    #[tokio::test]
+    async fn cancelled_and_timed_out_unlocks_leave_the_vault_locked() {
+        let (broker, ui) = locked_fixture();
+        let caller = broker.clone();
+        let task = tokio::spawn(async move { caller.unlock_vault(Duration::from_secs(2)).await });
+        let id = shown(&ui).await;
+        broker.unlock.finish(id, mcp_unlock::Outcome::Cancelled);
+        assert_eq!(task.await.unwrap().unwrap()["status"], "cancelled");
+        assert!(broker.vault.password.lock().unwrap().is_none());
+        assert!(!broker.unlock.active(id));
+        assert_eq!(
+            broker.unlock_vault(Duration::from_millis(5)).await.unwrap()["status"],
+            "timed_out"
+        );
+        assert!(broker.vault.password.lock().unwrap().is_none());
+        assert_eq!(ui.shown.lock().unwrap().len(), 2);
+        assert_eq!(ui.closed.lock().unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn access_revocation_invalidates_the_prompt_before_late_decryption_can_commit() {
+        let (broker, ui) = locked_fixture();
+        let caller = broker.clone();
+        let task = tokio::spawn(async move { caller.unlock_vault(Duration::from_secs(2)).await });
+        let id = shown(&ui).await;
+        broker.access.revoke();
+        assert!(!broker.unlock.active(id));
+        let mut committed = false;
+        assert!(broker
+            .unlock
+            .commit_unlock(Some(id), || committed = true)
+            .is_err());
+        assert!(!committed);
+        assert_eq!(task.await.unwrap().unwrap()["status"], "access_changed");
+        assert!(broker.vault.password.lock().unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn simultaneous_callers_share_a_prompt_and_disconnects_do_not_cancel_other_callers() {
+        let (broker, ui) = locked_fixture();
+        let caller = broker.clone();
+        let first = tokio::spawn(async move { caller.unlock_vault(Duration::from_secs(2)).await });
+        let id = shown(&ui).await;
+        // Manually poll a second real invocation until it waits on the shared prompt.
+        let mut second = Box::pin(broker.unlock_vault(Duration::from_secs(2)));
+        tokio::select! {
+            biased;
+            result = &mut second => panic!("unlock finished early: {result:?}"),
+            _ = tokio::task::yield_now() => {},
+        }
+        assert_eq!(*ui.shown.lock().unwrap(), vec![id]);
+        first.abort();
+        assert!(first.await.unwrap_err().is_cancelled());
+        assert!(broker.unlock.active(id));
+        assert!(ui.closed.lock().unwrap().is_empty());
+        broker
+            .unlock
+            .commit_unlock(Some(id), || {
+                *broker.vault.password.lock().unwrap() =
+                    Some(age::secrecy::SecretString::from("fixture".to_owned()));
+            })
+            .unwrap();
+        assert_eq!(second.await.unwrap()["status"], "unlocked");
+    }
+
+    #[tokio::test]
+    async fn last_disconnected_caller_closes_the_prompt_and_late_window_events_are_ignored() {
+        let (broker, ui) = locked_fixture();
+        let caller = broker.clone();
+        let task = tokio::spawn(async move { caller.unlock_vault(Duration::from_secs(2)).await });
+        let old_id = shown(&ui).await;
+        task.abort();
+        assert!(task.await.unwrap_err().is_cancelled());
+        assert!(!broker.unlock.active(old_id));
+        assert_eq!(*ui.closed.lock().unwrap(), vec![old_id]);
+        let mut next = broker.unlock.begin(ui.clone());
+        next.show().unwrap();
+        assert_ne!(old_id, next.id);
+        broker.unlock.finish(old_id, mcp_unlock::Outcome::Cancelled);
+        assert!(broker.unlock.active(next.id));
+        broker
+            .unlock
+            .finish(next.id, mcp_unlock::Outcome::Cancelled);
+        assert_eq!(
+            next.wait(Duration::ZERO).await,
+            mcp_unlock::Outcome::Cancelled
+        );
+    }
+
+    #[tokio::test]
+    async fn unavailable_windows_clear_pending_state_and_allow_retry() {
+        let (mut broker, _) = locked_fixture();
+        let ui = Arc::new(TestPromptUi {
+            fail: true,
+            ..Default::default()
+        });
+        broker.unlock_ui = ui.clone();
+        for _ in 0..2 {
+            assert_eq!(
+                broker.unlock_vault(Duration::ZERO).await.unwrap_err(),
+                "Could not open unlock window."
+            );
+        }
+        assert_eq!(ui.shown.lock().unwrap().len(), 2);
+        assert_eq!(ui.closed.lock().unwrap().len(), 2);
     }
 
     #[tokio::test]
@@ -986,6 +1258,8 @@ mod tests {
             json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"search_requests","arguments":{"query":"get widgets"}}}),
             json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"send_request","arguments":{"request_id":"widgets/list.yml","environment":"other"}}}),
             json!({"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"send_request","arguments":{"request_id":"widgets/list.yml","environment":"sandbox","inputs":{"query":{"limit":10}}}}}),
+            json!({"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"request_unlock","arguments":{}}}),
+            json!({"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"request_unlock","arguments":{"password":"test-only-password"}}}),
             json!({"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"send_request","arguments":{"request_id":"widgets/list.yml","environment":"sandbox"}}}),
             json!({"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"search_requests","arguments":{"query":""}}}),
             json!({"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"search_requests","arguments":{"query":""}}}),
@@ -1017,7 +1291,16 @@ mod tests {
                 1 => assert!(result["capabilities"]["tools"].is_object()),
                 2 => {
                     let tools = result["tools"].as_array().unwrap();
-                    assert_eq!(tools.len(), 2);
+                    assert_eq!(tools.len(), 3);
+                    let unlock = tools
+                        .iter()
+                        .find(|tool| tool["name"] == "request_unlock")
+                        .unwrap();
+                    assert_eq!(unlock["inputSchema"]["additionalProperties"], false);
+                    assert!(
+                        unlock["inputSchema"]["properties"].is_null()
+                            || unlock["inputSchema"]["properties"] == json!({})
+                    );
                     assert!(tools.iter().any(|tool| tool["name"] == "search_requests"));
                     assert!(tools.iter().any(|tool| tool["name"] == "send_request"));
                 }
@@ -1039,6 +1322,11 @@ mod tests {
                 7 => {
                     assert_eq!(result["isError"], true);
                     assert!(result.to_string().contains("Enable MCP"));
+                }
+                9 => assert_eq!(result["structuredContent"]["status"], "unlocked"),
+                10 => {
+                    assert!(reply.get("error").is_some() || result["isError"] == true);
+                    assert!(!reply.to_string().contains("test-only-password"));
                 }
                 8 => {
                     assert_eq!(result["isError"], true);

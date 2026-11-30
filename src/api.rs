@@ -131,6 +131,9 @@ pub async fn set_mcp_allowed_envs(names: Vec<String>) -> Result<(), String> {
 pub async fn vault_unlock(password: &str) -> Result<(), String> {
     call_unit("vault_unlock", UnlockArgs { password }).await
 }
+pub async fn cancel_vault_unlock() -> Result<(), String> {
+    call_unit("cancel_vault_unlock", Empty {}).await
+}
 pub async fn vault_lock() -> Result<(), String> {
     call_unit("vault_lock", Empty {}).await
 }

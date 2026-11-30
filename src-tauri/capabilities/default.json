@@ -4,7 +4,8 @@
   "description": "Capability for the main window",
   "windows": [
     "main",
-    "notes"
+    "notes",
+    "vault-unlock-*"
   ],
   "permissions": [
     "core:default",

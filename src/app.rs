@@ -615,10 +615,14 @@ pub fn App() -> Element {
         });
         spawn(async move {
             let mut events = document::eval(
-                "window.addEventListener('hitr-vault-locked',()=>dioxus.send(true));await new Promise(()=>{});",
+                "window.addEventListener('hitr-vault-locked',()=>dioxus.send(true));await window.__TAURI__.event.listen('vault-unlocked',()=>dioxus.send(false));await new Promise(()=>{});",
             );
-            while events.recv::<bool>().await.is_ok() {
-                vault_locked.set(true);
+            while let Ok(locked) = events.recv::<bool>().await {
+                vault_locked.set(locked);
+                if !locked {
+                    vault_exists.set(true);
+                    unlocking.set(false);
+                }
             }
         });
     });
@@ -876,8 +880,30 @@ pub fn App() -> Element {
     }
 }
 
+/// A dedicated trusted window: the MCP tool receives only the unlock outcome.
+pub fn VaultUnlock() -> Element {
+    use_hook(|| {
+        document::eval(include_str!("../assets/theme.js"));
+    });
+    let cancel = move |_| {
+        spawn(async move {
+            let _ = api::cancel_vault_unlock().await;
+        });
+    };
+    rsx! {
+        link { rel: "stylesheet", href: THEME }
+        link { rel: "stylesheet", href: CSS }
+        UnlockModal { exists: true, from_mcp: true, on_unlocked: move |_| {}, on_close: cancel }
+    }
+}
+
 #[component]
-fn UnlockModal(exists: bool, on_unlocked: EventHandler<()>, on_close: EventHandler<()>) -> Element {
+fn UnlockModal(
+    exists: bool,
+    on_unlocked: EventHandler<()>,
+    on_close: EventHandler<()>,
+    #[props(default)] from_mcp: bool,
+) -> Element {
     let mut password = use_signal(String::new);
     let mut confirm = use_signal(String::new);
     let mut err = use_signal(|| None::<String>);
@@ -901,7 +927,11 @@ fn UnlockModal(exists: bool, on_unlocked: EventHandler<()>, on_close: EventHandl
         err.set(None);
         spawn(async move {
             match api::vault_unlock(&pw).await {
-                Ok(_) => on_unlocked.call(()),
+                Ok(_) => {
+                    password.set(String::new());
+                    confirm.set(String::new());
+                    on_unlocked.call(());
+                }
                 Err(e) => err.set(Some(e)),
             }
             unlocking.set(false);
@@ -910,10 +940,15 @@ fn UnlockModal(exists: bool, on_unlocked: EventHandler<()>, on_close: EventHandl
 
     rsx! {
         div { class: "modal-bg",
-            div { class: "modal",
+            onkeydown: move |event| {
+                if event.key() == Key::Escape { on_close.call(()); }
+            },
+            div { class: "modal", role: "dialog", aria_modal: "true", aria_label: "Unlock credentials",
                 h3 { if exists { "Unlock credentials" } else { "Protect your credentials" } }
                 div { class: "muted small",
-                    if exists {
+                    if from_mcp {
+                        "An MCP client requested access. Enter your password here, never in agent chat. Unlocking enables all connected MCP clients in your allowed environments."
+                    } else if exists {
                         "Enter your password to use credentials saved on this Mac."
                     } else {
                         "Choose a password for encrypted credential storage. Keep it somewhere safe: a forgotten password cannot be recovered. Notes and public requests work without unlocking."

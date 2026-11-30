@@ -19,10 +19,12 @@ use dioxus_logger::tracing::Level;
 fn main() {
     console_error_panic_hook::set_once();
     dioxus_logger::init(Level::INFO).expect("failed to init logger");
-    if web_sys::window()
+    let search = web_sys::window()
         .and_then(|w| w.location().search().ok())
-        .is_some_and(|s| s.contains("notes=1"))
-    {
+        .unwrap_or_default();
+    if search.contains("unlock=1") {
+        launch(app::VaultUnlock);
+    } else if search.contains("notes=1") {
         launch(notes::Notes);
     } else {
         launch(App);
