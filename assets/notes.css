@@ -112,3 +112,11 @@ footer { display: flex; align-items: center; justify-content: space-between; fle
 
 /* Keep the API workspace discoverable while notes remain the launch surface. */
 .open-apis { display: flex; gap: 4px; width: auto; padding-inline: 5px; font-size: 11px; }
+
+/* Links remain editable; modifier-click opens them outside the notebook. */
+.note-editor a { color: var(--fg); text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--fg-mute); overflow-wrap: anywhere; }
+.note-editor a:hover { text-decoration-color: currentColor; }
+.link-popover label { display: block; margin: 12px 0 5px; color: var(--fg-dim); }
+.link-popover input { width: 100%; padding: 8px; border: 1px solid var(--border); border-radius: 5px; background: var(--bg); color: var(--fg); font: inherit; }
+.link-popover input:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.link-popover button:disabled { opacity: .45; cursor: default; }

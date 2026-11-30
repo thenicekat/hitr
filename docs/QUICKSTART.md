@@ -4,6 +4,12 @@ Hitr opens as a floating notes icon. Click it to write. Use the checkbox button 
 
 To use APIs, choose the API button in your note header. Your note saves and the API workspace opens.
 
+## Links in notes
+
+Paste a complete HTTP or HTTPS address to insert a link. To link existing text, select it and choose **Add or edit a link** in the formatting toolbar or press **⌘K**. Put the cursor inside a link and use the same control to change its address or remove the link while keeping its text.
+
+**⌘-click** (or Ctrl-click) a link to open it in your default browser. Ordinary clicks let you edit the note. Only HTTP and HTTPS web addresses are supported; file links and other URL schemes are not opened. Links are saved with the note, and do not fetch previews or load websites automatically.
+
 ## Send a request
 
 1. Paste a complete HTTP or HTTPS URL into the address field. You can also paste a cURL command.
