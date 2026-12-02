@@ -1,6 +1,6 @@
 # Agent access (MCP)
 
-1. Open **Settings → Agent access (MCP)** in APIs and turn on **Enable MCP**. The setting is off by default and is remembered across launches. Previous per-request grant files do not enable this setting.
+1. Select **Agent access (MCP)** in the API toolbar and turn on **Enable MCP**. The setting is off by default and is remembered across launches. Previous per-request grant files do not enable this setting.
 2. Under **Allowed environments**, explicitly select the environments MCP may use. None are allowed by default; selections are saved for each environment file.
 3. Select the **Copy configuration** icon and add the copied configuration to your MCP client. Set the server command to the installed Hitr executable and pass `mcp` as its argument.
 4. Keep Hitr open and unlock its vault. Both MCP tools pause when the vault locks or MCP is disabled.

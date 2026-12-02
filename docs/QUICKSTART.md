@@ -17,7 +17,7 @@ Paste a complete HTTP or HTTPS address to insert a link. To link existing text, 
 3. Inspect the response status, time, destination, headers, and body. Use **Cancel** while a request runs.
 4. Give the request a name and choose **Save** when you want to keep it. Future edits autosave; Send always uses the current editor contents.
 
-Choose **Layout → Side by side** in the top bar to compare a request and its response in a wide window. Narrow windows use the stacked layout automatically; your choice is remembered. Drag the divider to resize the panels, or focus it and use the arrow keys: left/right side by side, up/down stacked.
+Select the **Side by side** icon in the top bar to compare a request and its response in a wide window. Narrow windows use the stacked layout automatically; your choice is remembered. Drag the divider to resize the panels, or focus it and use the arrow keys: left/right side by side, up/down stacked.
 
 Public requests work without creating a vault or environment. Requests time out after 30 seconds. Response previews stop at 5 MB, and binary responses show an explanation instead of garbled text.
 
@@ -25,7 +25,7 @@ Public requests work without creating a vault or environment. Requests time out 
 
 Open **Authentication** and choose Bearer token, API key, or Basic. An API key goes in a header unless you explicitly choose query placement. Environment authentication uses the environment's `bearerToken` variable.
 
-Credentials typed in an unsaved draft remain in memory. Before saving supported authentication values or sensitive headers/query values, unlock credentials from Settings. Hitr saves their values in its encrypted vault and writes references into the collection. A forgotten vault password cannot be recovered. Credentials lock after 15 minutes without app or agent activity.
+Credentials typed in an unsaved draft remain in memory. Before saving supported authentication values or sensitive headers/query values, select **Unlock credentials** in the API toolbar. Hitr saves their values in its encrypted vault and writes references into the collection. A forgotten vault password cannot be recovered. Credentials lock after 15 minutes without app or agent activity.
 
 A draft containing unsaved literal credentials is not written to the workspace preferences. Save it securely before quitting if you need to keep it. Arbitrary request bodies and custom fields can contain sensitive data; inspect them before sharing.
 

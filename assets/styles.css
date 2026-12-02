@@ -598,10 +598,6 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   .import-dialog .import-file-path { flex-basis: 100%; }
 }
 
-#mcp-help-toolbar[aria-expanded="true"] {
-  background: var(--bg3);
-  border-color: var(--accent);
-}
 .mcp-help {
   position: fixed;
   inset: 60px 12px auto auto;

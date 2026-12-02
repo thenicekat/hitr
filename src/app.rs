@@ -706,31 +706,27 @@ pub fn App() -> Element {
                 button { class: "btn ghost", title: "Return to notes, tasks, and reminders", onclick: move |_| { spawn(async move { if let Err(message) = api::open_notes_workspace().await { error.set(Some(message)); } }); }, "Notes" }
                 span { class: "workspace-name", "APIs" }
                 span { class: "sep" }
-                div { class: "layout-control",
-                    label { r#for: "request-layout", "Layout" }
-                    div { class: "layout-select",
-                    svg { view_box: "0 0 24 24", fill: "none", stroke: "currentColor", stroke_width: "1.8", stroke_linecap: "round", stroke_linejoin: "round", "aria-hidden": "true",
-                        rect { x: "3", y: "4", width: "18", height: "16", rx: "2" }
-                        if preferences().side_by_side { path { d: "M12 4v16" } } else { path { d: "M3 12h18" } }
-                    }
-                    select {
-                        id: "request-layout",
-                        value: if preferences().side_by_side { "side-by-side" } else { "stacked" },
-                        disabled: !ready(),
-                        title: "Side by side uses the stacked layout in narrow windows",
-                        onchange: move |event| {
-                            let side_by_side = event.value() == "side-by-side";
-                            spawn(async move {
-                                match api::set_request_layout(side_by_side).await {
-                                    Ok(()) => preferences.write().side_by_side = side_by_side,
-                                    Err(message) => error.set(Some(message)),
-                                }
-                            });
-                        },
-                        option { value: "stacked", "Stacked" }
-                        option { value: "side-by-side", "Side by side" }
-                    }
-                    span { class: "layout-chevron", aria_hidden: "true", "⌄" }
+                div { class: "layout-control", role: "group", aria_label: "Request layout",
+                    for side_by_side in [false, true] {
+                        button {
+                            class: if preferences().side_by_side == side_by_side { "layout-button active" } else { "layout-button" },
+                            aria_label: if side_by_side { "Side by side" } else { "Stacked" },
+                            aria_pressed: preferences().side_by_side == side_by_side,
+                            title: if side_by_side { "Side by side (stacked in narrow windows)" } else { "Stacked" },
+                            disabled: !ready(),
+                            onclick: move |_| {
+                                spawn(async move {
+                                    match api::set_request_layout(side_by_side).await {
+                                        Ok(()) => preferences.write().side_by_side = side_by_side,
+                                        Err(message) => error.set(Some(message)),
+                                    }
+                                });
+                            },
+                            svg { view_box: "0 0 24 24", fill: "none", stroke: "currentColor", stroke_width: "1.8", stroke_linecap: "round", stroke_linejoin: "round", "aria-hidden": "true",
+                                rect { x: "3", y: "4", width: "18", height: "16", rx: "2" }
+                                if side_by_side { path { d: "M12 4v16" } } else { path { d: "M3 12h18" } }
+                            }
+                        }
                     }
                 }
                 button {
@@ -865,18 +861,12 @@ pub fn App() -> Element {
             if settings() {
                 div { class: "modal-bg", div { class: "modal workspace-settings", role: "dialog", aria_modal: "true", aria_label: "Settings",
                     h3 { "Settings" }
-                    p { "Notes, tasks, and reminders remain available from the floating icon. Hitr opens there on launch." }
-                    button { class: "btn", onclick: move |_| { settings.set(false); spawn(async move { if let Err(message) = api::open_notes_workspace().await { error.set(Some(message)); } }); }, "Open notes" }
-                    h4 { "Credentials" }
-                    p { "Saved credentials are encrypted on this Mac. They lock after 15 minutes without activity. Public requests work while locked." }
                     h4 { "Local data" }
                     label { class: "setting-check", input { r#type: "checkbox", checked: preferences().history_enabled, onchange: move |event| { let enabled = event.checked(); spawn(async move { match api::set_history_enabled(enabled).await { Ok(()) => preferences.write().history_enabled = enabled, Err(message) => error.set(Some(message)) } }); } } "Keep response history" }
                     p { "History keeps 20 responses per saved request. Known credentials are redacted; other API data may be sensitive. History files are not encrypted." }
                     button { class: "btn", onclick: move |_| { spawn(async move { match api::export_backup().await { Ok(Some(_)) => toast.set(Some("Backup exported. Credentials and response history are excluded.".into())), Err(message) => error.set(Some(message)), _ => {} } }); }, "Export collection and notes…" }
                     button { class: "btn", onclick: move |_| { spawn(async move { match api::restore_deleted_file().await { Ok(_) => { load_all.call(()); toast.set(Some("Deleted file restored".into())); }, Err(message) => error.set(Some(message)) } }); }, "Restore last deleted file" }
                     button { class: "btn", onclick: move |_| load_all.call(()), "Reload collection" }
-                    h4 { "Integrations" }
-                    button { id: "mcp-help-toolbar", class: "btn", onclick: move |_| { settings.set(false); mcp_help_open.set(true); }, "Agent access (MCP)…" }
                     p { class: "muted", "Keyboard: ⌘N draft · ⌘K find · ⌘Enter send · ⌘S save · Esc close dialog" }
                     div { class: "modal-actions", button { class: "btn primary", onclick: move |_| settings.set(false), "Done" } }
                 } }
