@@ -708,6 +708,11 @@ pub fn App() -> Element {
                 span { class: "sep" }
                 div { class: "layout-control",
                     label { r#for: "request-layout", "Layout" }
+                    div { class: "layout-select",
+                    svg { view_box: "0 0 24 24", fill: "none", stroke: "currentColor", stroke_width: "1.8", stroke_linecap: "round", stroke_linejoin: "round", "aria-hidden": "true",
+                        rect { x: "3", y: "4", width: "18", height: "16", rx: "2" }
+                        if preferences().side_by_side { path { d: "M12 4v16" } } else { path { d: "M3 12h18" } }
+                    }
                     select {
                         id: "request-layout",
                         value: if preferences().side_by_side { "side-by-side" } else { "stacked" },
@@ -724,6 +729,8 @@ pub fn App() -> Element {
                         },
                         option { value: "stacked", "Stacked" }
                         option { value: "side-by-side", "Side by side" }
+                    }
+                    span { class: "layout-chevron", aria_hidden: "true", "⌄" }
                     }
                 }
                 button {
@@ -752,7 +759,20 @@ pub fn App() -> Element {
                         } else { path { d: "M20.5 14A8.5 8.5 0 0 1 10 3.5 8.5 8.5 0 1 0 20.5 14Z" } }
                     }
                 }
-                button { class: "btn ghost", aria_expanded: settings(), onclick: move |_| settings.toggle(), "Settings" }
+                button {
+                    class: "btn ghost topbar-icon", title: "Agent access (MCP)", aria_label: "Agent access (MCP)", aria_expanded: mcp_help_open(),
+                    onclick: move |_| mcp_help_open.set(true),
+                    svg { view_box: "0 0 24 24", fill: "none", stroke: "currentColor", stroke_width: "1.8", stroke_linecap: "round", stroke_linejoin: "round", "aria-hidden": "true",
+                        path { d: "M7 14 15 6a3 3 0 0 1 4 4l-8 8a3 3 0 0 1-4-4Zm3 3 2 2a2 2 0 0 0 3 0l3-3" }
+                        path { d: "m5 12 8-8a3 3 0 0 1 4 0" }
+                    }
+                }
+                button { class: "btn ghost topbar-icon", title: "Settings", aria_label: "Settings", aria_expanded: settings(), onclick: move |_| settings.toggle(),
+                    svg { view_box: "0 0 24 24", fill: "none", stroke: "currentColor", stroke_width: "1.8", stroke_linecap: "round", stroke_linejoin: "round", "aria-hidden": "true",
+                        circle { cx: "12", cy: "12", r: "3" }
+                        path { d: "M19.4 15a1.7 1.7 0 0 0 .34 1.88l.06.06-1.86 1.86-.06-.06A1.7 1.7 0 0 0 15 19.94V20h-2.63v-.06a1.7 1.7 0 0 0-2.91-1.2l-.06.06-1.86-1.86.06-.06A1.7 1.7 0 0 0 6.4 14H6v-2.63h.4a1.7 1.7 0 0 0 1.2-2.91l-.06-.06L9.4 6.54l.06.06a1.7 1.7 0 0 0 2.91-1.2V5H15v.4a1.7 1.7 0 0 0 2.88 1.2l.06-.06 1.86 1.86-.06.06A1.7 1.7 0 0 0 20.94 11H21v3h-.06A1.7 1.7 0 0 0 19.4 15Z" }
+                    }
+                }
             }
             if let Some(message) = error() { div { class: "workspace-message error", role: "alert", span { "{message}" } button { class: "btn ghost", onclick: move |_| error.set(None), "Dismiss" } } }
             if let Some(message) = save_error() { div { class: "workspace-message error", role: "alert", span { "{message}" } button { class: "btn ghost", onclick: move |_| { failed_save.set(None); save.call(()); }, "Retry save" } button { class: "btn ghost", onclick: move |_| unlocking.set(true), "Unlock credentials" }
