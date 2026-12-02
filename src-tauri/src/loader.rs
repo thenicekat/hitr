@@ -351,9 +351,18 @@ pub fn validate_name(name: &str) -> Result<(), String> {
 }
 
 pub fn safe_folder(root: &Path, folder: &str) -> Result<PathBuf, String> {
-    let root = root.canonicalize().map_err(|e| e.to_string())?;
-    let mut dir = root.clone();
-    for part in Path::new(folder).components() {
+    let canonical_root = root.canonicalize().map_err(|e| e.to_string())?;
+    let folder = Path::new(folder);
+    let relative = if folder.is_absolute() {
+        folder
+            .strip_prefix(&canonical_root)
+            .or_else(|_| folder.strip_prefix(root))
+            .map_err(|_| format!("Choose a folder inside {}.", root.display()))?
+    } else {
+        folder
+    };
+    let mut dir = canonical_root.clone();
+    for part in relative.components() {
         match part {
             std::path::Component::CurDir => continue,
             std::path::Component::Normal(name) => dir.push(name),
@@ -361,7 +370,7 @@ pub fn safe_folder(root: &Path, folder: &str) -> Result<PathBuf, String> {
         }
         if dir.exists() {
             dir = dir.canonicalize().map_err(|e| e.to_string())?;
-            if !dir.starts_with(&root) {
+            if !dir.starts_with(&canonical_root) {
                 return Err("Choose a folder inside this collection.".into());
             }
         } else {

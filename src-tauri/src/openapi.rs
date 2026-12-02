@@ -872,6 +872,34 @@ components:
 "##;
 
     #[test]
+    fn absolute_destination_imports_into_the_active_collection_only() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("API");
+        std::fs::create_dir(&root).unwrap();
+        let spec = temp.path().join("spec.yaml");
+        std::fs::write(&spec, SPEC).unwrap();
+
+        let destination = root.join("spec");
+        let stats = import(
+            &root,
+            &spec,
+            destination.to_str().unwrap(),
+            false,
+            "",
+            false,
+        )
+        .unwrap();
+        assert_eq!(stats.written, 1);
+        assert!(destination.join("widgets/search_widgets.yml").is_file());
+
+        let outside = temp.path().join("API-old");
+        for invalid in [&outside, &root.join("../API-old")] {
+            assert!(import(&root, &spec, invalid.to_str().unwrap(), false, "", false).is_err());
+        }
+        assert!(!outside.exists());
+    }
+
+    #[test]
     fn reimport_fills_only_matching_empty_bodies() {
         let dir = std::env::temp_dir().join(format!(
             "hitr-openapi-{}-{}",
