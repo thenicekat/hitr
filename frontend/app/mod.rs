@@ -587,8 +587,9 @@ pub fn App() -> Element {
         div { class: "app consumer-app",
             header { class: "topbar",
                 span { class: "brand", "hitr" }
-                button { class: "btn ghost", title: "Return to notes, tasks, and reminders", onclick: move |_| { spawn(async move { if let Err(message) = api::open_notes_workspace().await { error.set(Some(message)); } }); }, "Notes" }
                 span { class: "workspace-name", "APIs" }
+                span { class: "workspace-divider-vertical", aria_hidden: "true" }
+                button { class: "btn ghost workspace-notes", title: "Return to notes, tasks, and reminders", onclick: move |_| { spawn(async move { if let Err(message) = api::open_notes_workspace().await { error.set(Some(message)); } }); }, "Notes" }
                 span { class: "sep" }
                 div { class: "layout-control", role: "group", aria_label: "Request layout",
                     for side_by_side in [false, true] {

@@ -9,7 +9,9 @@
 .layout-button:disabled { opacity: .5; cursor: default; }
 .layout-button svg { width: 18px; height: 18px; }
 .consumer-app .brand { color: var(--fg); margin-right: 8px; }
-.workspace-name { color: var(--fg-mute); font-size: 12px; border-left: 1px solid var(--border); padding-left: 14px; }
+.workspace-name { color: var(--fg-mute); font-size: 12px; }
+.workspace-divider-vertical { height: 18px; border-left: 1px solid var(--border); }
+.consumer-app .workspace-notes { border: 0; }
 .consumer-app .main { grid-template-columns: minmax(235px, 280px) minmax(0, 1fr); }
 .consumer-app .requests { background: var(--bg2); }
 .collection-selector { position: relative; padding: 16px 12px 5px; }
