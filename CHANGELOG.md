@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.3.5 (2026-12-02)
+
+- Switch between stacked and side-by-side request layouts with two toolbar buttons.
+- Open the cURL and OpenAPI import dialogs directly from the request sidebar. Import into an existing collection using a relative folder or its full path.
+- Preview large OpenAPI specs faster while the desktop interface stays responsive.
+- Unlock the vault before viewing environment settings. Saved secrets appear as dots and empty secret fields show “Not set.”
+
 ## 0.3.4 (2026-12-02)
 
 - Add web links to notes with the Link button or ⌘K; paste a web address to insert a link, and ⌘-click to open it in your default browser.
