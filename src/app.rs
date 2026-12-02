@@ -674,9 +674,18 @@ pub fn App() -> Element {
                     div { class: "request-tools",
                         input { id: "request-search", class: "search", placeholder: "Find a request…", aria_label: "Find a request", value: "{filter}", oninput: move |event| { filter.set(event.value()); visible_count.set(REQUEST_BATCH_SIZE); } }
                         button { id: "new-request", class: "btn", title: "New request (⌘N)", disabled: navigating(), onclick: move |_| navigate.call(None), "+ New" }
-                        details { class: "import-menu", summary { "Import" }
-                            button { class: "btn ghost", onclick: move |_| modal.set(Modal::ImportCurl), "cURL command…" }
-                            button { class: "btn ghost", onclick: move |_| modal.set(Modal::ImportOpenApi), "OpenAPI file…" }
+                        div { class: "import-actions",
+                            button { class: "btn ghost topbar-icon", title: "Import cURL command", aria_label: "Import cURL command", onclick: move |_| modal.set(Modal::ImportCurl),
+                                svg { view_box: "0 0 24 24", fill: "none", stroke: "currentColor", stroke_width: "1.8", stroke_linecap: "round", stroke_linejoin: "round", "aria-hidden": "true",
+                                    rect { x: "2", y: "4", width: "20", height: "16", rx: "3" }
+                                    path { d: "m6 9 3 3-3 3m6 0h5" }
+                                }
+                            }
+                            button { class: "btn ghost topbar-icon", title: "Import OpenAPI file", aria_label: "Import OpenAPI file", onclick: move |_| modal.set(Modal::ImportOpenApi),
+                                svg { view_box: "0 0 24 24", fill: "none", stroke: "currentColor", stroke_width: "1.8", stroke_linecap: "round", stroke_linejoin: "round", "aria-hidden": "true",
+                                    path { d: "M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zm0 0v6h6M9 12l-2 3 2 3m6-6 2 3-2 3" }
+                                }
+                            }
                         }
                     }
                     div { class: "list", role: "list", aria_label: "Requests",

@@ -33,7 +33,7 @@ A draft containing unsaved literal credentials is not written to the workspace p
 
 Choose a collection by selecting its name in the sidebar. Open an existing folder or return to a recent collection. A new installation uses a collection in Hitr's local application storage automatically.
 
-Use **Import** for cURL or an OpenAPI YAML/JSON file. cURL supports headers, query strings, JSON/text bodies, Basic authentication, and literal cookies. Unsupported options such as multipart uploads or proxy configuration produce an explicit error; Hitr does not silently drop them. The first newly imported request opens after import.
+Beside **New**, use the terminal icon to import a cURL command or the document icon to import an OpenAPI file. cURL supports headers, query strings, JSON/text bodies, Basic authentication, and literal cookies. Unsupported options such as multipart uploads or proxy configuration produce an explicit error; Hitr does not silently drop them. The first newly imported request opens after import.
 
 The environment selector lets you change destinations and variables. **Manage** opens the environment list, where you can create or edit environments. Editing does not change the environment selected for sending. Variables use `{{name}}` references. Missing values are named in an error before anything is sent.
 

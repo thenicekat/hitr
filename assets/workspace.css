@@ -21,10 +21,7 @@
 .recent-collection { overflow: hidden; text-overflow: ellipsis; }
 .request-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 14px 15px; }
 .request-tools .search { flex: 1 1 100%; margin-bottom: 5px; width: 100%; background: var(--bg); }
-.import-menu { position: relative; margin-left: auto; font-size: 12px; }
-.import-menu summary { cursor: pointer; padding: 7px 4px; }
-.import-menu[open] { z-index: 5; }
-.import-menu .btn { display: block; min-width: 150px; background: var(--bg); }
+.import-actions { display: flex; gap: 4px; margin-left: auto; }
 .request-row { width: 100%; border: 0; border-left: 2px solid transparent; background: transparent; color: var(--fg); font: inherit; text-align: left; }
 .request-row.selected { background: var(--bg3); border-left-color: var(--accent); font-weight: 600; }
 .request-row .row-title { font-size: 13px; }
