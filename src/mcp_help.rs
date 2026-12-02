@@ -3,7 +3,12 @@ use dioxus::prelude::*;
 use wasm_bindgen_futures::JsFuture;
 
 #[component]
-pub fn McpHelpPanel(on_close: EventHandler<()>, vault_locked: bool, envs: Vec<Env>) -> Element {
+pub fn McpHelpPanel(
+    on_unlock: EventHandler<()>,
+    on_close: EventHandler<()>,
+    vault_locked: bool,
+    envs: Vec<Env>,
+) -> Element {
     let mut status = use_signal(|| None::<Result<McpHelp, String>>);
     let mut config_open = use_signal(|| false);
     let mut copy_result = use_signal(|| None::<bool>);
@@ -137,7 +142,9 @@ pub fn McpHelpPanel(on_close: EventHandler<()>, vault_locked: bool, envs: Vec<En
                         p { id: "mcp-full-response-scope", class: "mcp-hint",
                             "Send the entire text response to your MCP client and LLM with known credentials and common JSON token fields replaced by [REDACTED]. Removes the 128 KiB limit. Other sensitive data may still be included. Off by default; remembered across launches."
                         }
-                        fieldset { class: "mcp-environments",
+                        if vault_locked {
+                            button { class: "btn small", onclick: move |_| on_unlock.call(()), "Unlock to view environments…" }
+                        } else { fieldset { class: "mcp-environments",
                             disabled: *saving.read() || help.allowed_envs_error.is_some(),
                             legend { "Allowed environments" }
                             p { class: "mcp-hint", "Choose which environments MCP clients can discover and use. None are allowed by default." }
@@ -173,6 +180,7 @@ pub fn McpHelpPanel(on_close: EventHandler<()>, vault_locked: bool, envs: Vec<En
                                     }
                                 }
                             }
+                        }
                         }
                         p { class: "mcp-hint", "Choices apply to this collection. An allowed environment or a fixed URL may still point to another server." }
                     }

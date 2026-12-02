@@ -576,6 +576,8 @@ pub fn App() -> Element {
         .unwrap_or("My collection")
         .to_string();
 
+    let environment_needs_unlock =
+        vault_locked() && matches!(modal(), Modal::ManageEnvs | Modal::EditEnv | Modal::NewEnv);
     rsx! {
         link { rel: "stylesheet", href: THEME }
         link { rel: "stylesheet", href: CSS }
@@ -703,7 +705,7 @@ pub fn App() -> Element {
                         draft, saving: saving(), saved: last_saved.read().as_ref() == Some(&*draft.read()),
                         firing: execution.is_some(), on_fire: move |_| fire.call(()), on_save: move |_| save.call(()),
                         on_cancel: move |_| { if let Some(id) = execution.clone() { spawn(async move { if let Err(message) = api::cancel_request(&id).await { error.set(Some(message)); } }); } },
-                        envs: collection.read().envs.clone(), selected_env,
+                        envs: collection.read().envs.clone(), selected_env, vault_locked: vault_locked(), on_unlock: move |_| unlocking.set(true),
                         on_manage_env: move |_| modal.set(Modal::ManageEnvs),
                         on_toast: move |message| toast.set(Some(message)),
                         on_error: move |message| error.set(Some(message)),
@@ -761,15 +763,30 @@ pub fn App() -> Element {
                 } }
             }
             match modal() {
+                _ if environment_needs_unlock => rsx! {},
                 Modal::None => rsx! {},
                 Modal::ManageEnvs => rsx! { EnvironmentManager { envs: collection.read().envs.clone(), active: selected_env(), on_edit: move |env| { editing_env.set(Some(env)); modal.set(Modal::EditEnv); }, on_new: move |_| modal.set(Modal::NewEnv), on_close: move |_| modal.set(Modal::None) } },
                 Modal::NewEnv => rsx! { NewEnvModal { envs: collection.read().envs.clone(), on_close: move |_| { modal.set(Modal::ManageEnvs); load_all.call(()); } } },
-                Modal::EditEnv => rsx! { if let Some(env) = editing_env() { EditEnvModal { env, vault_locked, on_unlock: move |_| unlocking.set(true), on_close: move |_| { modal.set(Modal::ManageEnvs); load_all.call(()); } } } },
+                Modal::EditEnv => rsx! { if let Some(env) = editing_env() { EditEnvModal { env, on_close: move |_| { modal.set(Modal::ManageEnvs); load_all.call(()); } } } },
                 Modal::ImportCurl => rsx! { ImportCurlModal { default_folder: String::new(), on_unlock: move |_| unlocking.set(true), on_close: after_import } },
                 Modal::ImportOpenApi => rsx! { ImportOpenApiModal { on_unlock: move |_| unlocking.set(true), on_close: after_import, on_toast: move |message| toast.set(Some(message)) } },
             }
-            if unlocking() { UnlockModal { exists: vault_exists(), on_unlocked: move |_| { vault_locked.set(false); vault_exists.set(true); unlocking.set(false); failed_save.set(None); }, on_close: move |_| unlocking.set(false) } }
-            if mcp_help_open() { McpHelpPanel { vault_locked: vault_locked(), envs: collection.read().envs.clone(), on_close: move |_| mcp_help_open.set(false) } }
+            if unlocking() || environment_needs_unlock {
+                UnlockModal {
+                    exists: vault_exists(),
+                    on_unlocked: move |_| {
+                        vault_locked.set(false);
+                        vault_exists.set(true);
+                        unlocking.set(false);
+                        failed_save.set(None);
+                    },
+                    on_close: move |_| {
+                        unlocking.set(false);
+                        if environment_needs_unlock { modal.set(Modal::None); }
+                    },
+                }
+            }
+            if mcp_help_open() && !unlocking() { McpHelpPanel { on_unlock: move |_| unlocking.set(true), vault_locked: vault_locked(), envs: collection.read().envs.clone(), on_close: move |_| mcp_help_open.set(false) } }
             if let Some(message) = toast() { div { class: "toast", role: "status", "{message}" button { class: "btn ghost", onclick: move |_| toast.set(None), "×" } } }
         }
     }

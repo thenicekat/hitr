@@ -119,6 +119,8 @@ pub(super) fn RequestEditor(
     on_cancel: EventHandler<()>,
     envs: Vec<Env>,
     mut selected_env: Signal<Option<String>>,
+    vault_locked: bool,
+    on_unlock: EventHandler<()>,
     on_manage_env: EventHandler<()>,
     on_toast: EventHandler<String>,
     on_error: EventHandler<String>,
@@ -198,10 +200,12 @@ pub(super) fn RequestEditor(
             }
             div { class: "request-environment",
                 label { r#for: "active-environment", "Environment" }
-                select { id: "active-environment", value: selected_env().unwrap_or_default(), onchange: move |event| { let value = event.value(); selected_env.set(if value.is_empty() { None } else { Some(value) }); },
+                if vault_locked {
+                    button { id: "active-environment", class: "btn small", onclick: move |_| on_unlock.call(()), "Unlock to choose…" }
+                } else { select { id: "active-environment", value: selected_env().unwrap_or_default(), onchange: move |event| { let value = event.value(); selected_env.set(if value.is_empty() { None } else { Some(value) }); },
                     option { value: "", "None" }
                     for env in envs { option { value: "{env.name}", "{env.name}" } }
-                }
+                } }
                 button { class: "btn small ghost", onclick: move |_| on_manage_env.call(()), "Manage…" }
             }
             div { class: "req-tabs", role: "tablist", aria_label: "Request details",

@@ -86,12 +86,7 @@ pub(super) fn NewEnvModal(on_close: EventHandler<()>, envs: Vec<Env>) -> Element
 }
 
 #[component]
-pub(super) fn EditEnvModal(
-    env: Env,
-    vault_locked: Signal<bool>,
-    on_unlock: EventHandler<()>,
-    on_close: EventHandler<()>,
-) -> Element {
+pub(super) fn EditEnvModal(env: Env, on_close: EventHandler<()>) -> Element {
     let mut vars = use_signal(|| env.variables.clone());
     let mut secret_values = use_signal(std::collections::HashMap::<String, String>::new);
     let mut err = use_signal(|| None::<String>);
@@ -100,24 +95,26 @@ pub(super) fn EditEnvModal(
     let env_path = env.path.clone();
     let deleted_env = env.clone();
 
+    let mut checking_secrets = use_signal(|| true);
+    let mut secret_load_failed = use_signal(|| false);
     let en = env_name.clone();
-    use_effect(move || {
-        if vault_locked() {
-            return;
-        }
-        let en = en.clone();
+    use_hook(move || {
         let vs = vars.peek().clone();
         spawn(async move {
-            let mut map = std::collections::HashMap::new();
             for v in vs.iter().filter(|v| v.secret) {
-                if let Ok(Some(s)) = api::get_secret(&en, &v.name).await {
-                    map.entry(v.name.clone()).or_insert(s);
+                match api::get_secret(&en, &v.name).await {
+                    Ok(Some(value)) => {
+                        secret_values.write().entry(v.name.clone()).or_insert(value);
+                    }
+                    Ok(None) => {}
+                    Err(message) => {
+                        err.set(Some(message));
+                        secret_load_failed.set(true);
+                        break;
+                    }
                 }
             }
-            let mut current = secret_values.write();
-            for (name, value) in map {
-                current.entry(name).or_insert(value);
-            }
+            checking_secrets.set(false);
         });
     });
 
@@ -164,6 +161,8 @@ pub(super) fn EditEnvModal(
                                             input {
                                                 r#type: if is_secret { "password" } else { "text" },
                                                 value: "{value}",
+                                                placeholder: if !is_secret { "" } else if checking_secrets() { "Checking…" } else if secret_load_failed() { "Unavailable" } else { "Not set" },
+                                                disabled: is_secret && (checking_secrets() || secret_load_failed()),
                                                 oninput: move |e| {
                                                     let val = e.value();
                                                     if is_secret {
@@ -240,12 +239,12 @@ pub(super) fn EditEnvModal(
                 }
 
                 if let Some(e) = err.read().as_ref() { div { class: "error", "{e}" } }
-                if vault_locked() { button { class: "btn", onclick: move |_| on_unlock.call(()), "Unlock credentials…" } }
                 div { class: "modal-actions",
                     button { class: "btn ghost danger", onclick: move |_| { let env = deleted_env.clone(); spawn(async move { match api::delete_env(&env).await { Ok(()) => on_close.call(()), Err(message) => err.set(Some(message)) } }); }, "Move to deleted files" }
                     button { class: "btn", onclick: move |_| on_close.call(()), "Cancel" }
                     button {
                         class: "btn primary",
+                        disabled: checking_secrets() || secret_load_failed(),
                         onclick: move |_| {
                             let old_name = env_name.clone();
                             let target_name = new_name.read().trim().to_string();
