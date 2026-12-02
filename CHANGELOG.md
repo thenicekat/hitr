@@ -2,7 +2,10 @@
 
 ## Unreleased
 
+## 0.3.4 (2026-12-02)
+
 - Add web links to notes with the Link button or ⌘K; paste a web address to insert a link, and ⌘-click to open it in your default browser.
+- Improve the API layout selector and add direct access to MCP settings from the toolbar.
 
 ## 0.3.3 (2026-11-30)
 
