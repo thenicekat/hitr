@@ -13,10 +13,10 @@ Run the same checks as CI before a release or push:
 
 ```sh
 cargo fmt --all -- --check
-cargo check --manifest-path src-tauri/Cargo.toml
+cargo check --manifest-path backend/Cargo.toml
 cargo check --target wasm32-unknown-unknown
-cargo test --manifest-path src-tauri/Cargo.toml
-cargo clippy --manifest-path src-tauri/Cargo.toml -- -D warnings
+cargo test --manifest-path backend/Cargo.toml
+cargo clippy --manifest-path backend/Cargo.toml -- -D warnings
 cargo clippy --target wasm32-unknown-unknown -- -D warnings
 ```
 
@@ -27,7 +27,7 @@ npm install --prefix /tmp/hitr-note-tests --no-save --package-lock=false --ignor
 NODE_PATH=/tmp/hitr-note-tests/node_modules node --test tests/note-content.test.cjs
 ```
 
-`assets/icon.svg` is the editable icon source. Regenerate bundled icons with `cargo tauri icon assets/icon.svg`. Keep its background opaque and full-bleed; the operating system supplies icon corner treatment.
+`assets/icons/icon.svg` is the editable icon source. Regenerate bundled icons with `cargo tauri icon assets/icons/icon.svg`. Keep its background opaque and full-bleed; the operating system supplies icon corner treatment.
 
 For isolated desktop verification, set `HITR_DATA_DIR` to a disposable absolute directory before starting Hitr. It isolates notes, preferences, vault, and the default collection. Do not point it at a real notebook when exercising deletion or recovery.
 

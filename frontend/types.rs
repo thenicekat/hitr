@@ -1,6 +1,6 @@
 //! Frontend DTOs.
 //!
-//! Mirror of `src-tauri/src/model.rs`. Kept in sync manually — no code
+//! Mirror of `backend/src/model.rs`. Kept in sync manually — no code
 //! generation. If you add a field on the backend, add it here too, or IPC
 //! deserialization will drop the field silently on the frontend side.
 //!

@@ -6,10 +6,12 @@
 mod environments;
 mod imports;
 mod json_tree;
+mod mcp_help;
 mod request_editor;
 
+use self::mcp_help::McpHelpPanel;
+use crate::api;
 use crate::types::*;
-use crate::{api, mcp_help::McpHelpPanel};
 use dioxus::prelude::*;
 use environments::{EditEnvModal, EnvironmentManager, NewEnvModal};
 use imports::{ImportCurlModal, ImportOpenApiModal};
@@ -121,9 +123,9 @@ fn install_input_attrs() {
 
 const REQUEST_BATCH_SIZE: usize = 300;
 
-static THEME: Asset = asset!("/assets/theme.css");
-static CSS: Asset = asset!("/assets/styles.css");
-static WORKSPACE_CSS: Asset = asset!("/assets/workspace.css");
+static THEME: Asset = asset!("/assets/shared/theme.css");
+static CSS: Asset = asset!("/assets/workspace/styles.css");
+static WORKSPACE_CSS: Asset = asset!("/assets/workspace/workspace.css");
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Modal {
@@ -460,8 +462,8 @@ pub fn App() -> Element {
     });
 
     use_hook(move || {
-        document::eval(include_str!("../assets/theme.js"));
-        document::eval(include_str!("../assets/workspace.js"));
+        document::eval(include_str!("../../assets/shared/theme.js"));
+        document::eval(include_str!("../../assets/workspace/workspace.js"));
         install_input_attrs();
         install_shortcuts(fire);
         load_all.call(());

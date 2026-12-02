@@ -1,9 +1,11 @@
 use crate::api;
-use crate::onboarding::Onboarding;
+mod onboarding;
+
+use self::onboarding::Onboarding;
 use dioxus::prelude::*;
 
-static THEME: Asset = asset!("/assets/theme.css");
-static CSS: Asset = asset!("/assets/notes.css");
+static THEME: Asset = asset!("/assets/shared/theme.css");
+static CSS: Asset = asset!("/assets/notes/notes.css");
 
 enum NoteAction {
     Select(String),
@@ -29,7 +31,7 @@ struct NoteOutline {
 
 async fn inspect_notes(notes: &[crate::types::SavedNote]) -> Result<Vec<NoteOutline>, String> {
     let mut script = document::eval(concat!(
-        include_str!("../assets/note-content.js"),
+        include_str!("../../assets/notes/note-content.js"),
         "\nconst notes = await dioxus.recv(); dioxus.send(notes.map(note => ({note_id: note.id, lines: noteContent.outline(note.html)})));"
     ));
     script.send(notes).map_err(|error| error.to_string())?;
@@ -251,7 +253,7 @@ pub fn Notes() -> Element {
     });
 
     use_hook(move || {
-        document::eval(include_str!("../assets/notes-drag.js"));
+        document::eval(include_str!("../../assets/notes/notes-drag.js"));
         spawn(async move {
             loop {
                 gloo_timers::future::TimeoutFuture::new(1000).await;
@@ -766,9 +768,9 @@ fn NoteEditor(
                 spawn(async move {
                     let mut editor = document::eval(
                         concat!(
-                            include_str!("../assets/note-content.js"),
+                            include_str!("../../assets/notes/note-content.js"),
                             "\n",
-                            include_str!("../assets/note-editor.js"),
+                            include_str!("../../assets/notes/note-editor.js"),
                         ),
                     );
                     let _ = editor.send(initial);

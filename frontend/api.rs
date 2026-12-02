@@ -1,6 +1,6 @@
 //! Tauri IPC wrappers.
 //!
-//! Every backend command in `src-tauri/src/lib.rs` gets a Rust-typed wrapper
+//! Every backend command in `backend/src/lib.rs` gets a Rust-typed wrapper
 //! here. The wrappers serialize args to JS via `serde-wasm-bindgen`, invoke
 //! the command, and deserialize the response.
 //!

@@ -3,20 +3,20 @@
 Two Rust crates in one workspace:
 
 - `hitr-ui` (root `Cargo.toml`) — Dioxus frontend, compiles to WASM, runs in the WebView.
-- `hitr` (`src-tauri/`) — Tauri v2 backend, native Rust, runs on the host.
+- `hitr` (`backend/`) — Tauri v2 backend, native Rust, runs on the host.
 
 They communicate via Tauri's IPC bridge — the frontend calls Rust functions marked `#[tauri::command]` through `invoke("cmd_name", args)`.
 
 ## Notes and reminders
 
-The floating window is `src/notes.rs`. A note is still rich-text HTML, with
+The floating window is `frontend/notes/mod.rs`. A note is still rich-text HTML, with
 stable `data-task-id` attributes on actionable blocks and optional
 `data-done` / `data-remind-at` attributes. There is no separate task database:
 editing or deleting the line also edits or deletes its reminder.
 
-`assets/note-content.js` sanitizes the HTML and derives an outline of action
+`assets/notes/note-content.js` sanitizes the HTML and derives an outline of action
 lines. The editor and the notebook-wide reminder index use that same parser.
-`assets/note-editor.js` adds transient checkbox/reminder controls, which the
+`assets/notes/note-editor.js` adds transient checkbox/reminder controls, which the
 sanitizer excludes from saved HTML. It disposes document listeners and timers
 when the editor unmounts.
 
@@ -26,7 +26,7 @@ note and reveals the line; only completion, clearing, or rescheduling handles
 the reminder. Hitr has to be running to display the cue. No system alarm is
 registered, and no per-second disk writes are needed.
 
-`src-tauri/src/notes_store.rs` retains atomic note saves and imports the earlier
+`backend/src/notes_store.rs` retains atomic note saves and imports the earlier
 Focus queue into a note once, leaving the source file intact. A failed optional
 import returns a visible warning without preventing access to existing notes.
 
@@ -39,7 +39,7 @@ are retained. The undo record survives relaunch and is cleared by restoration,
 dismissal, or the next deletion. `focus_imported` records legacy migration
 independently of the imported note so deletion cannot bring old tasks back.
 
-`src/onboarding.rs` renders the three-step walkthrough inside the expanded
+`frontend/notes/onboarding.rs` renders the three-step walkthrough inside the expanded
 notes window, before the first editor mounts. Its checkbox, glow, and API
 previews use component state only. `notes.json` records `onboarding_complete`;
 fresh installs start with `false`, while older books missing the field and
@@ -70,18 +70,20 @@ alone. Closing the panel keeps an unfinished walkthrough pending.
 hitr/
 ├── Cargo.toml                # frontend crate + workspace root
 ├── Dioxus.toml               # dioxus-cli config (dev port, watch paths)
-├── src/                      # frontend (WASM)
+├── frontend/                 # frontend (WASM)
 │   ├── main.rs               # launch the notes or API workspace
-│   ├── app.rs                # API workspace state, toolbar, and request list
-│   ├── app/                  # request editor, JSON viewer, import and environment dialogs
-│   ├── notes.rs              # floating notebook
+│   ├── app/                  # API workspace, editors, dialogs, and agent help
+│   │   └── mod.rs            # workspace state, toolbar, and request list
+│   ├── notes/                # floating notebook and onboarding
+│   │   └── mod.rs            # notebook state and layout
 │   ├── api.rs                # thin Tauri invoke wrappers, one per command
 │   └── types.rs              # JSON DTOs mirroring backend model
 ├── assets/
-│   ├── theme.css             # shared theme variables
-│   ├── styles.css            # base API styles
-│   └── workspace.css         # API workspace controls and layout
-├── src-tauri/
+│   ├── icons/                # editable icon and image sources
+│   ├── notes/                # notebook styles and scripts
+│   ├── shared/               # theme shared by both windows
+│   └── workspace/            # API workspace styles and scripts
+├── backend/
 │   ├── Cargo.toml            # backend crate
 │   ├── tauri.conf.json       # window size, bundle id, CSP
 │   ├── build.rs              # tauri-build codegen entrypoint
@@ -122,14 +124,14 @@ arrives before the frontend mounts; it does not rely on a one-time event.
 user click [send]
     │
     ▼
-fire callback in App                         (src/app.rs)
+fire callback in App                         (frontend/app/mod.rs)
     │  invoke("fire_request", {req, envName, executionId})
     ▼
-lib.rs::fire_request                         (src-tauri/src/lib.rs)
+lib.rs::fire_request                         (backend/src/lib.rs)
     │  looks up Request + Env from AppState.collection
     │  uses the supplied editor snapshot and optional unlocked vault cache
     ▼
-http.rs::fire                                (src-tauri/src/http.rs)
+http.rs::fire                                (backend/src/http.rs)
     │  resolve_env_vars(env, vault)          // secrets from vault, non-secrets inline
     │  substitute {{var}} in url + headers + body
     │  early-fail with named vars if any {{…}} left in url
@@ -165,7 +167,7 @@ The request list renders an initial batch of 300 matches and offers **Show more 
 
 ## Tauri IPC contract
 
-Every backend command is a `#[tauri::command]` fn. Argument names in Rust must match the JS-side keys sent by `invoke`. Since we go from Rust → JS, we use `serde(rename = "camelCase")` on frontend `Args` structs to match Rust snake_case params. See `src/api.rs`.
+Every backend command is a `#[tauri::command]` fn. Argument names in Rust must match the JS-side keys sent by `invoke`. Since we go from Rust → JS, we use `serde(rename = "camelCase")` on frontend `Args` structs to match Rust snake_case params. See `frontend/api.rs`.
 
 Return types must be JSON-serializable. `u128` looks fine but overflows JSON's number range — use `u64`. This is a real trap. See `FiredResponse::latency_ms`.
 
@@ -181,7 +183,7 @@ Secrets live in `vault.age`, written using [age](https://age-encryption.org/) wi
 
 ## Curl parser
 
-`src-tauri/src/curl.rs`:
+`backend/src/curl.rs`:
 
 1. `tokenize(input)` — shell-like tokenizer that respects `'…'`, `"…"`, `\` line continuations, and escape sequences inside double-quoted strings. Not a full shell parser — handles the shape people actually paste.
 2. `parse_curl(input)` — walks tokens, extracts flags into a Request. Infers `POST` if `-d` present without `-X`. Sets body kind = `json` if `--json` flag or Content-Type header matches. Ignores flags that don't affect the request semantics (`-i`, `-s`, `-v`, `--compressed`, etc.).
@@ -190,14 +192,14 @@ Not implemented: `-F/--form` (multipart), `-b/--cookie`, `-u/--user` (silently d
 
 ## Adding a new Tauri command
 
-1. Add fn in `src-tauri/src/lib.rs` with `#[tauri::command]` attr.
+1. Add fn in `backend/src/lib.rs` with `#[tauri::command]` attr.
 2. Register it in the `invoke_handler` list in `run()`.
-3. Add matching wrapper + `Args` struct in `src/api.rs` on the frontend.
+3. Add matching wrapper + `Args` struct in `frontend/api.rs` on the frontend.
 4. Call from a component via `spawn(async move { api::my_command(…).await })`.
 
 ## Adding a new UI feature
 
-The API workspace lives in `src/app.rs`. Signals live at the top of `App()`. Modals are their own `#[component]`s with an `on_close: EventHandler<()>` prop that reloads the collection. The floating workspace lives in `src/notes.rs`; note editing and inline reminder controls live in `assets/note-editor.js`.
+The API workspace lives in `frontend/app/mod.rs`. Signals live at the top of `App()`. Modals are their own `#[component]`s with an `on_close: EventHandler<()>` prop that reloads the collection. The floating workspace lives in `frontend/notes/mod.rs`; note editing and inline reminder controls live in `assets/notes/note-editor.js`.
 
 For anything performance-sensitive (long lists), extract into a component with `PartialEq`-cheap props (Signals, primitives) so Dioxus can prop-eq skip re-renders.
 
@@ -205,7 +207,7 @@ For anything performance-sensitive (long lists), extract into a component with `
 
 CI runs `cargo fmt --all -- --check`, backend tests, and native/WASM checks and
 Clippy with warnings denied. Run the backend tests with
-`cargo test --manifest-path src-tauri/Cargo.toml`. Note-storage tests use temporary
+`cargo test --manifest-path backend/Cargo.toml`. Note-storage tests use temporary
 directories to check reminder preservation and one-time task migration without
 touching personal data. Editor and rendered-UI smoke checks cover line identity,
 reminder scheduling, expiry, completion, and returning to a due line.

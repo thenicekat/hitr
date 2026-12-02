@@ -1,6 +1,6 @@
 use dioxus::prelude::*;
 
-static CSS: Asset = asset!("/assets/onboarding.css");
+static CSS: Asset = asset!("/assets/notes/onboarding.css");
 
 #[component]
 pub fn Onboarding(

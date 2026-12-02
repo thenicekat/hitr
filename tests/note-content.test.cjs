@@ -5,7 +5,7 @@ const { join } = require('node:path');
 const { JSDOM } = require('jsdom');
 
 const dom = new JSDOM('', { runScripts: 'outside-only' });
-const source = readFileSync(join(__dirname, '../assets/note-content.js'), 'utf8');
+const source = readFileSync(join(__dirname, '../assets/notes/note-content.js'), 'utf8');
 const content = dom.window.eval(`${source}\nnoteContent;`);
 after(() => dom.window.close());
 
@@ -52,7 +52,7 @@ test('editor keeps ordinary clicks editable and routes modifier-clicks to the de
     commands.push({ command, value, selection: window.getSelection().toString() });
     return true;
   };
-  const editorSource = readFileSync(join(__dirname, '../assets/note-editor.js'), 'utf8');
+  const editorSource = readFileSync(join(__dirname, '../assets/notes/note-editor.js'), 'utf8');
   const running = window.eval(`(async () => {${source}\n${editorSource}\n})()`);
   await new Promise(resolve => setImmediate(resolve));
   const root = window.document.getElementById('note-editor');

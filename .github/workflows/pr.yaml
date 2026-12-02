@@ -39,16 +39,16 @@ jobs:
         run: cargo fmt --all -- --check
 
       - name: Check backend (native)
-        run: cargo check --manifest-path src-tauri/Cargo.toml
+        run: cargo check --manifest-path backend/Cargo.toml
 
       - name: Check frontend (wasm)
         run: cargo check --target wasm32-unknown-unknown
 
       - name: Test backend
-        run: cargo test --manifest-path src-tauri/Cargo.toml
+        run: cargo test --manifest-path backend/Cargo.toml
 
       - name: Clippy backend
-        run: cargo clippy --manifest-path src-tauri/Cargo.toml -- -D warnings
+        run: cargo clippy --manifest-path backend/Cargo.toml -- -D warnings
 
       - name: Clippy frontend
         run: cargo clippy --target wasm32-unknown-unknown -- -D warnings

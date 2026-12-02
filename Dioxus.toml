@@ -9,4 +9,4 @@ title = "Hitr"
 
 [web.watcher]
 reload_html = true
-watch_path = ["src", "assets"]
+watch_path = ["frontend", "assets"]

@@ -5,6 +5,10 @@ license-file = "LICENSE"
 edition = "2024"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
+[[bin]]
+name = "hitr-ui"
+path = "frontend/main.rs"
+
 [dependencies]
 dioxus = { version = "0.7", features = ["web"] }
 dioxus-logger = "0.7"
@@ -20,7 +24,7 @@ url = "2"
 console_error_panic_hook = "0.1"
 
 [workspace]
-members = ["src-tauri"]
+members = ["backend"]
 
 # Password derivation is prohibitively slow without optimization in dev builds.
 # This affects performance only; the vault's scrypt parameters stay unchanged.

@@ -2,7 +2,7 @@
 //!
 //! These structs are the source of truth for both YAML on disk (Bruno format)
 //! and the JSON that crosses the Tauri IPC boundary to the WASM frontend. Keep
-//! `types.rs` in `src/` in shape-sync with this file.
+//! `types.rs` in `frontend/` in shape-sync with this file.
 //!
 //! Runtime-only fields (`path`, `rel_path`, `id`) use
 //! `skip_serializing_if = "String::is_empty"` rather than `#[serde(skip)]` so

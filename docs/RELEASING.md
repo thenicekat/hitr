@@ -7,7 +7,7 @@ This release retains the existing ad-hoc macOS build. No Apple account, signing 
 ## Prepare a release
 
 1. Run the checks in [development](DEVELOPMENT.md).
-2. Update the version in both Cargo manifests, `Cargo.lock`, and `src-tauri/tauri.conf.json`.
+2. Update the version in both Cargo manifests, `Cargo.lock`, and `backend/tauri.conf.json`.
 3. Add release notes to [CHANGELOG.md](../CHANGELOG.md).
 4. Push the checked changes to `main`, then push the matching `v<version>` tag.
 5. Verify the release workflow and downloadable assets before announcing the release.

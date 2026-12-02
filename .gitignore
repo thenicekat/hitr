@@ -1,6 +1,6 @@
 /dist/
 /target/
-/src-tauri/target/
-/src-tauri/gen/schemas/
+/backend/target/
+/backend/gen/schemas/
 .DS_Store
 *.age.tmp
