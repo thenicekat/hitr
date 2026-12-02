@@ -48,7 +48,7 @@ pub struct ImportStats {
     pub env_created: Option<String>,
 }
 
-fn read_spec(spec_path: &Path) -> Result<OpenAPI, String> {
+fn read_spec<T: serde::de::DeserializeOwned>(spec_path: &Path) -> Result<T, String> {
     let raw = std::fs::read_to_string(spec_path).map_err(|e| e.to_string())?;
     let ext = spec_path.extension().and_then(|s| s.to_str()).unwrap_or("");
     if ext == "json" {
@@ -330,21 +330,22 @@ fn build_url(path: &str) -> String {
     format!("{{{{baseUrl}}}}{}", path)
 }
 
-fn suggested_vars(spec: &OpenAPI) -> Vec<SuggestedVar> {
+type SecuritySchemes = indexmap::IndexMap<String, ReferenceOr<openapiv3::SecurityScheme>>;
+
+fn suggested_vars(
+    servers: &[openapiv3::Server],
+    schemes: Option<&SecuritySchemes>,
+) -> Vec<SuggestedVar> {
     let mut out = Vec::new();
-    let base = spec
-        .servers
-        .first()
-        .map(|s| s.url.clone())
-        .unwrap_or_default();
+    let base = servers.first().map(|s| s.url.clone()).unwrap_or_default();
     out.push(SuggestedVar {
         name: "baseUrl".into(),
         secret: false,
         value: base,
     });
 
-    if let Some(components) = &spec.components {
-        for (_, scheme) in &components.security_schemes {
+    if let Some(schemes) = schemes {
+        for scheme in schemes.values() {
             if let ReferenceOr::Item(s) = scheme {
                 match s {
                     openapiv3::SecurityScheme::HTTP { scheme, .. }
@@ -374,6 +375,21 @@ fn suggested_vars(spec: &OpenAPI) -> Vec<SuggestedVar> {
     out
 }
 
+fn operations(item: &openapiv3::PathItem) -> impl Iterator<Item = (&'static str, &Operation)> {
+    [
+        ("GET", &item.get),
+        ("POST", &item.post),
+        ("PUT", &item.put),
+        ("PATCH", &item.patch),
+        ("DELETE", &item.delete),
+        ("HEAD", &item.head),
+        ("OPTIONS", &item.options),
+        ("TRACE", &item.trace),
+    ]
+    .into_iter()
+    .filter_map(|(method, op)| op.as_ref().map(|op| (method, op)))
+}
+
 fn iter_ops(spec: &OpenAPI) -> Vec<(String, String, Operation)> {
     let mut out = Vec::new();
     for (path, item_ref) in &spec.paths.paths {
@@ -381,39 +397,28 @@ fn iter_ops(spec: &OpenAPI) -> Vec<(String, String, Operation)> {
             ReferenceOr::Item(i) => i,
             _ => continue,
         };
-        for (method, op) in [
-            ("GET", &item.get),
-            ("POST", &item.post),
-            ("PUT", &item.put),
-            ("PATCH", &item.patch),
-            ("DELETE", &item.delete),
-            ("HEAD", &item.head),
-            ("OPTIONS", &item.options),
-            ("TRACE", &item.trace),
-        ] {
-            if let Some(op) = op {
-                let mut merged = op.clone();
-                let mut params = item.parameters.clone();
-                for parameter in &op.parameters {
-                    if let Some(replacement) = resolve_param(spec, parameter) {
-                        let (kind, name) = parameter_key(replacement);
-                        params.retain(|existing| {
-                            resolve_param(spec, existing).is_none_or(|p| {
-                                let (existing_kind, existing_name) = parameter_key(p);
-                                existing_kind != kind
-                                    || if kind == "header" {
-                                        !existing_name.eq_ignore_ascii_case(name)
-                                    } else {
-                                        existing_name != name
-                                    }
-                            })
-                        });
-                    }
-                    params.push(parameter.clone());
+        for (method, op) in operations(item) {
+            let mut merged = op.clone();
+            let mut params = item.parameters.clone();
+            for parameter in &op.parameters {
+                if let Some(replacement) = resolve_param(spec, parameter) {
+                    let (kind, name) = parameter_key(replacement);
+                    params.retain(|existing| {
+                        resolve_param(spec, existing).is_none_or(|p| {
+                            let (existing_kind, existing_name) = parameter_key(p);
+                            existing_kind != kind
+                                || if kind == "header" {
+                                    !existing_name.eq_ignore_ascii_case(name)
+                                } else {
+                                    existing_name != name
+                                }
+                        })
+                    });
                 }
-                merged.parameters = params;
-                out.push((path.clone(), method.to_string(), merged));
+                params.push(parameter.clone());
             }
+            merged.parameters = params;
+            out.push((path.clone(), method.to_string(), merged));
         }
     }
     out
@@ -656,29 +661,54 @@ pub fn recover_mcp_schemas(root: &Path, requests: &mut [Request]) {
     }
 }
 
+// Preview needs paths and security schemes, but component schemas can account
+// for most of a large spec. Leave full validation to the import.
+#[derive(Deserialize)]
+struct PreviewDocument {
+    #[serde(rename = "openapi")]
+    _openapi: String,
+    info: openapiv3::Info,
+    paths: openapiv3::Paths,
+    #[serde(default)]
+    servers: Vec<openapiv3::Server>,
+    components: Option<PreviewComponents>,
+}
+
+#[derive(Deserialize)]
+struct PreviewComponents {
+    #[serde(default, rename = "securitySchemes")]
+    schemes: SecuritySchemes,
+}
+
 pub fn preview(spec_path: &Path) -> Result<ImportPreview, String> {
-    let spec = read_spec(spec_path)?;
-    let ops = iter_ops(&spec);
+    let spec: PreviewDocument = read_spec(spec_path)?;
     let mut folders = std::collections::HashSet::new();
     let mut samples = Vec::new();
-    for (path, method, op) in &ops {
-        let f = folder_of(op);
-        folders.insert(f.clone());
-        if samples.len() < 8 {
-            samples.push(SampleOp {
-                method: method.clone(),
-                name: op_name(op, method, path),
-                folder: f,
-                path: path.clone(),
-            });
+    let mut op_count = 0;
+    for (path, item) in spec.paths.iter() {
+        let ReferenceOr::Item(item) = item else {
+            continue;
+        };
+        for (method, op) in operations(item) {
+            op_count += 1;
+            let folder = op.tags.first().map(String::as_str).unwrap_or("default");
+            folders.insert(folder);
+            if samples.len() < 8 {
+                samples.push(SampleOp {
+                    method: method.into(),
+                    name: op_name(op, method, path),
+                    folder: folder.into(),
+                    path: path.clone(),
+                });
+            }
         }
     }
     Ok(ImportPreview {
-        title: spec.info.title.clone(),
-        version: spec.info.version.clone(),
-        op_count: ops.len(),
+        title: spec.info.title,
+        version: spec.info.version,
+        op_count,
         folder_count: folders.len(),
-        suggested_vars: suggested_vars(&spec),
+        suggested_vars: suggested_vars(&spec.servers, spec.components.as_ref().map(|c| &c.schemes)),
         sample_ops: samples,
     })
 }
@@ -747,7 +777,7 @@ pub fn import_with_credentials(
     fill_empty_bodies: bool,
     mut protect: impl FnMut(&mut Request) -> Result<(), String>,
 ) -> Result<ImportStats, String> {
-    let spec = read_spec(spec_path)?;
+    let spec: OpenAPI = read_spec(spec_path)?;
     let mut written = 0usize;
     let mut skipped = 0usize;
     let mut filled_empty_bodies = 0usize;
@@ -809,14 +839,17 @@ pub fn import_with_credentials(
         std::fs::create_dir_all(&env_dir).map_err(|e| e.to_string())?;
         let env_path = env_dir.join(format!("{}.yml", env_name));
         if !env_path.exists() {
-            let vars: Vec<EnvVar> = suggested_vars(&spec)
-                .into_iter()
-                .map(|v| EnvVar {
-                    name: v.name,
-                    value: if v.secret { String::new() } else { v.value },
-                    secret: v.secret,
-                })
-                .collect();
+            let vars: Vec<EnvVar> = suggested_vars(
+                &spec.servers,
+                spec.components.as_ref().map(|c| &c.security_schemes),
+            )
+            .into_iter()
+            .map(|v| EnvVar {
+                name: v.name,
+                value: if v.secret { String::new() } else { v.value },
+                secret: v.secret,
+            })
+            .collect();
             let env = Env {
                 name: env_name.to_string(),
                 variables: vars,
@@ -870,6 +903,33 @@ components:
         filter: {type: string}
         limit: {type: integer}
 "##;
+
+    #[test]
+    fn preview_summarizes_yaml_and_json_without_importing() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut doc: serde_json::Value = serde_yaml::from_str(SPEC).unwrap();
+        doc["servers"] = serde_json::json!([{"url": "https://example.test"}]);
+        doc["components"]["securitySchemes"] =
+            serde_json::json!({"token": {"type": "http", "scheme": "bearer"}});
+        for (name, content) in [
+            ("spec.yaml", serde_yaml::to_string(&doc).unwrap()),
+            ("spec.json", serde_json::to_string(&doc).unwrap()),
+        ] {
+            let path = temp.path().join(name);
+            std::fs::write(&path, content).unwrap();
+            let summary = preview(&path).unwrap();
+            assert_eq!((summary.op_count, summary.folder_count), (1, 1));
+            let sample = &summary.sample_ops[0];
+            assert_eq!(sample.method, "POST");
+            assert_eq!(sample.name, "search-widgets");
+            assert_eq!(sample.folder, "widgets");
+            assert_eq!(summary.suggested_vars[0].value, "https://example.test");
+            assert!(summary
+                .suggested_vars
+                .iter()
+                .any(|v| v.name == "bearerToken" && v.secret));
+        }
+    }
 
     #[test]
     fn absolute_destination_imports_into_the_active_collection_only() {

@@ -606,8 +606,10 @@ fn to_curl(
 }
 
 #[tauri::command]
-fn preview_openapi(spec_path: String) -> Result<openapi::ImportPreview, String> {
-    openapi::preview(std::path::Path::new(&spec_path))
+async fn preview_openapi(spec_path: String) -> Result<openapi::ImportPreview, String> {
+    tokio::task::spawn_blocking(move || openapi::preview(std::path::Path::new(&spec_path)))
+        .await
+        .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
