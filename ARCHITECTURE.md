@@ -71,12 +71,16 @@ hitr/
 ├── Cargo.toml                # frontend crate + workspace root
 ├── Dioxus.toml               # dioxus-cli config (dev port, watch paths)
 ├── src/                      # frontend (WASM)
-│   ├── main.rs               # panic hook, launch(App)
-│   ├── app.rs                # main component + all UI
+│   ├── main.rs               # launch the notes or API workspace
+│   ├── app.rs                # API workspace state, toolbar, and request list
+│   ├── app/                  # request editor, JSON viewer, import and environment dialogs
+│   ├── notes.rs              # floating notebook
 │   ├── api.rs                # thin Tauri invoke wrappers, one per command
 │   └── types.rs              # JSON DTOs mirroring backend model
 ├── assets/
-│   └── styles.css            # single-file CSS, tokyo-night palette
+│   ├── theme.css             # shared theme variables
+│   ├── styles.css            # base API styles
+│   └── workspace.css         # API workspace controls and layout
 ├── src-tauri/
 │   ├── Cargo.toml            # backend crate
 │   ├── tauri.conf.json       # window size, bundle id, CSP
@@ -85,6 +89,7 @@ hitr/
 │       ├── main.rs           # `hitr_lib::run()` shim
 │       ├── lib.rs            # command handlers + AppState + Tauri Builder
 │       ├── model.rs          # canonical structs (Env, Request, HttpSpec…)
+│       ├── paths.rs          # collection, configuration, and notebook locations
 │       ├── loader.rs         # walk collection dir, parse request/env YAML, write back
 │       ├── http.rs           # reqwest-based fire, {{var}} substitution
 │       ├── vault.rs          # age-encrypted secrets file
@@ -105,7 +110,7 @@ hitr/
    - `install_input_attrs()` — installs a `MutationObserver` that stamps `autocapitalize=off` on every input as it mounts
    - `load_all()` loads the collection, restores the selected request/environment and safe draft from local preferences, and checks credential status
 4. Opening APIs from the note saves pending edits, shows/focuses the API window, and collapses the note to its icon. Save failures leave the draft open.
-5. Public API interaction is available while the vault is locked. Unlock is an optional dialog opened from Settings or after a save requiring credentials. The **Notes** toolbar action expands/focuses notes and hides APIs, preserving API state. Both navigation commands recreate their window if it was closed. The floating notes icon remains the launch surface.
+5. Public API interaction is available while the vault is locked. Unlock is an optional dialog opened from the API toolbar or after a save requiring credentials. The **Notes** toolbar action expands/focuses notes and hides APIs, preserving API state. Both navigation commands recreate their window if it was closed. The floating notes icon remains the launch surface.
 
 The notes component observes the WebView's actual viewport size to synchronize
 its expanded state. A native request to open notes therefore works even if it

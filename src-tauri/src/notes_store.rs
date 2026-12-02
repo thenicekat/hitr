@@ -85,8 +85,8 @@ fn write(path: &Path, book: &NotesBook) -> Result<(), String> {
     file.persist(path).map_err(|e| e.to_string())?;
     Ok(())
 }
-fn path() -> Result<std::path::PathBuf, String> {
-    Ok(super::note_path()?.with_file_name("notes.json"))
+pub(super) fn path() -> Result<std::path::PathBuf, String> {
+    Ok(crate::paths::notes_dir()?.join("notes.json"))
 }
 
 #[tauri::command]

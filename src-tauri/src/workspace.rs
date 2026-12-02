@@ -33,7 +33,7 @@ impl Default for Preferences {
     }
 }
 fn path() -> Result<PathBuf, String> {
-    crate::config_path().ok_or_else(|| "Could not find application storage.".into())
+    crate::paths::config_path().ok_or_else(|| "Could not find application storage.".into())
 }
 pub fn read() -> Result<Preferences, String> {
     let path = path()?;

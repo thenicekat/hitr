@@ -54,7 +54,7 @@ impl Default for VaultState {
 }
 
 fn vault_path() -> Result<PathBuf, String> {
-    let dir = crate::config_path()
+    let dir = crate::paths::config_path()
         .and_then(|path| path.parent().map(|path| path.to_path_buf()))
         .ok_or("Could not find credential storage.")?;
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;

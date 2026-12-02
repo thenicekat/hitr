@@ -28,6 +28,7 @@ mod notes_panel;
 mod notes_store;
 mod notes_window;
 mod openapi;
+mod paths;
 mod recovery;
 mod updates;
 mod vault;
@@ -36,7 +37,6 @@ mod workspace;
 use crate::model::*;
 use crate::vault::VaultState;
 use age::secrecy::SecretString;
-use directories::BaseDirs;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use tauri::AppHandle;
@@ -73,41 +73,14 @@ fn ensure_cache(state: &AppState) -> Result<(), String> {
     Ok(())
 }
 
-fn default_root() -> PathBuf {
-    if let Some(dir) = std::env::var_os("HITR_DATA_DIR") {
-        return PathBuf::from(dir).join("collections/default");
-    }
-    if let Some(bd) = BaseDirs::new() {
-        let legacy = bd.home_dir().join("collections/default");
-        return if legacy.is_dir() {
-            legacy
-        } else {
-            bd.data_local_dir().join("hitr/collections/default")
-        };
-    }
-    PathBuf::from(".")
-}
-
-fn config_path() -> Option<PathBuf> {
-    if let Some(dir) = std::env::var_os("HITR_DATA_DIR") {
-        return Some(PathBuf::from(dir).join("config.json"));
-    }
-    let bd = BaseDirs::new()?;
-    Some(bd.config_dir().join("hitr").join("config.json"))
-}
-
 fn read_root_from_config() -> Option<PathBuf> {
-    let p = config_path()?;
+    let p = paths::config_path()?;
     let s = std::fs::read_to_string(p).ok()?;
     let v: serde_json::Value = serde_json::from_str(&s).ok()?;
     v.get("root")
         .and_then(|r| r.as_str())
         .filter(|root| !root.is_empty())
         .map(PathBuf::from)
-}
-
-fn write_root_to_config(root: &std::path::Path) -> Result<(), String> {
-    workspace::select(root)
 }
 
 #[tauri::command]
@@ -121,7 +94,7 @@ fn set_root(state: State<AppState>, root: String) -> Result<(), String> {
     if !p.is_dir() {
         return Err(format!("not a directory: {}", root));
     }
-    write_root_to_config(&p)?;
+    workspace::select(&p)?;
     let mut active_root = state.root.lock().unwrap();
     let mut collection = state.collection.lock().unwrap();
     *active_root = p;
@@ -895,7 +868,7 @@ async fn export_backup(
     };
     let path = path.into_path().map_err(|e| e.to_string())?;
     let root = state.root.lock().unwrap().clone();
-    let notes = note_path()?.with_file_name("notes.json");
+    let notes = notes_store::path()?;
     let destination = path.clone();
     tokio::task::spawn_blocking(move || workspace::backup(&root, &destination, Some(&notes)))
         .await
@@ -964,7 +937,7 @@ impl Default for NotesPreferences {
 
 #[tauri::command]
 fn load_notes_preferences() -> Result<NotesPreferences, String> {
-    let path = note_path()?.with_file_name("notes-preferences.json");
+    let path = paths::notes_dir()?.join("notes-preferences.json");
     match std::fs::read(path) {
         Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| e.to_string()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(NotesPreferences::default()),
@@ -984,7 +957,7 @@ fn save_notes_preferences(
     if !(13..=19).contains(&preferences.text_size) {
         return Err("Text size must be between 13 and 19".into());
     }
-    let path = note_path()?.with_file_name("notes-preferences.json");
+    let path = paths::notes_dir()?.join("notes-preferences.json");
     let dir = path.parent().ok_or("Invalid preferences path")?;
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let mut file = tempfile::NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
@@ -999,14 +972,6 @@ fn save_notes_preferences(
         .emit("notes-preferences-changed", &preferences)
         .map_err(|e| e.to_string())?;
     Ok(())
-}
-
-fn note_path() -> Result<PathBuf, String> {
-    if let Some(dir) = std::env::var_os("HITR_DATA_DIR") {
-        return Ok(PathBuf::from(dir).join("quick-note.txt"));
-    }
-    let dirs = BaseDirs::new().ok_or("Cannot find the application data directory")?;
-    Ok(dirs.data_local_dir().join("hitr").join("quick-note.txt"))
 }
 
 fn read_note(path: &std::path::Path) -> Result<String, String> {
@@ -1155,7 +1120,7 @@ fn resize_notes(window: tauri::WebviewWindow, expanded: bool) -> Result<(), Stri
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let root = read_root_from_config().unwrap_or_else(default_root);
+    let root = read_root_from_config().unwrap_or_else(paths::default_root);
 
     tauri::Builder::default()
         .manage(notes_window::NotesPlacement::default())

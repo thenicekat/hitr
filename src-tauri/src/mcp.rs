@@ -526,7 +526,7 @@ fn filter_body(body: String, secrets: &[String]) -> Option<String> {
 }
 
 fn bridge_dir() -> io::Result<PathBuf> {
-    let config = super::config_path()
+    let config = crate::paths::config_path()
         .ok_or_else(|| io::Error::other("Hitr config directory is unavailable."))?;
     Ok(config.with_file_name("mcp"))
 }
