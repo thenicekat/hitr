@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.3.6 (2026-12-05)
+
+- Grant MCP clients temporary access to an environment, with automatic expiry and early revocation.
+
 ## 0.3.5 (2026-12-02)
 
 - Switch between stacked and side-by-side request layouts with two toolbar buttons.
