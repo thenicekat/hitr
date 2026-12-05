@@ -183,6 +183,8 @@ pub struct McpHelp {
     #[serde(default)]
     pub allowed_envs: Vec<String>,
     #[serde(default)]
+    pub temporary_envs: std::collections::BTreeMap<String, u64>,
+    #[serde(default)]
     pub allowed_envs_error: Option<String>,
 }
 

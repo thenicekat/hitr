@@ -6,6 +6,7 @@ use rmcp::model::{CallToolResult, ContentBlock};
 use rmcp::{schemars, tool, tool_router, ServiceExt};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 use std::fs::{File, OpenOptions};
 use std::io;
 use std::os::unix::fs::{DirBuilderExt, FileTypeExt, OpenOptionsExt, PermissionsExt};
@@ -32,6 +33,7 @@ pub(super) struct Access {
     enabled: Mutex<bool>,
     full_response: Mutex<bool>,
     allowed_envs: Mutex<Result<Vec<String>, String>>,
+    temporary_envs: Mutex<BTreeMap<String, Instant>>,
     revoked: watch::Sender<()>,
 }
 
@@ -41,6 +43,7 @@ impl Access {
             enabled: Mutex::new(enabled),
             full_response: Mutex::new(false),
             allowed_envs: Mutex::new(Ok(Vec::new())),
+            temporary_envs: Mutex::new(BTreeMap::new()),
             revoked: watch::channel(()).0,
         }
     }
@@ -92,7 +95,72 @@ impl Access {
     }
 
     pub(super) fn allowed_envs(&self) -> Result<Vec<String>, String> {
+        let mut names = self.allowed_envs.lock().unwrap().clone()?;
+        for (name, deadline) in self.temporary_envs.lock().unwrap().iter() {
+            if *deadline > Instant::now() && !names.contains(name) {
+                names.push(name.clone());
+            }
+        }
+        Ok(names)
+    }
+
+    pub(super) fn permanent_envs(&self) -> Result<Vec<String>, String> {
         self.allowed_envs.lock().unwrap().clone()
+    }
+
+    pub(super) fn temporary_envs(&self) -> BTreeMap<String, u64> {
+        let now = Instant::now();
+        self.temporary_envs
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|(name, deadline)| {
+                deadline
+                    .checked_duration_since(now)
+                    .filter(|remaining| !remaining.is_zero())
+                    .map(|remaining| (name.clone(), remaining.as_secs().saturating_add(1)))
+            })
+            .collect()
+    }
+
+    pub(super) fn grant_temporary(self: &Arc<Self>, name: String, minutes: u64) -> io::Result<()> {
+        if name.is_empty() || !(1..=1440).contains(&minutes) {
+            return Err(io::Error::other(
+                "Choose an environment and a duration between 1 and 1440 minutes.",
+            ));
+        }
+        // Do not allow a temporary grant to conceal an existing permanent grant.
+        if self
+            .permanent_envs()
+            .map_err(io::Error::other)?
+            .contains(&name)
+        {
+            return Err(io::Error::other(
+                "Remove permanent access before granting temporary access.",
+            ));
+        }
+        let deadline = Instant::now() + Duration::from_secs(minutes * 60);
+        self.temporary_envs
+            .lock()
+            .unwrap()
+            .insert(name.clone(), deadline);
+        self.revoke();
+        let access = Arc::clone(self);
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep_until(tokio::time::Instant::from_std(deadline)).await;
+            let mut grants = access.temporary_envs.lock().unwrap();
+            if grants.get(&name) == Some(&deadline) {
+                grants.remove(&name);
+                access.revoke();
+            }
+        });
+        Ok(())
+    }
+
+    pub(super) fn revoke_temporary(&self, name: &str) {
+        if self.temporary_envs.lock().unwrap().remove(name).is_some() {
+            self.revoke();
+        }
     }
 
     pub(super) fn set_allowed_envs(&self, names: Vec<String>) -> io::Result<()> {
@@ -105,6 +173,10 @@ impl Access {
         let data = serde_json::to_vec(&names).map_err(io::Error::other)?;
         std::fs::write(&temp, data)?;
         std::fs::rename(temp, path)?;
+        self.temporary_envs
+            .lock()
+            .unwrap()
+            .retain(|name, _| !names.contains(name));
         *current = Ok(names);
         self.revoke();
         Ok(())
@@ -884,6 +956,29 @@ mod tests {
             .unwrap_err();
         assert!(error.is_redirect());
         assert_eq!(server.join().unwrap().len(), 6);
+    }
+
+    #[test]
+    fn temporary_environment_access_expires_and_can_be_revoked() {
+        let access = Access::new(true);
+        let name = "/test/environments/sandbox.yml".to_string();
+        access
+            .temporary_envs
+            .lock()
+            .unwrap()
+            .insert(name.clone(), Instant::now() + Duration::from_secs(60));
+        assert!(access.allowed_envs().unwrap().contains(&name));
+        let revoked = access.revoked.subscribe();
+        access.revoke_temporary(&name);
+        assert!(revoked.has_changed().unwrap());
+        assert!(!access.allowed_envs().unwrap().contains(&name));
+        access
+            .temporary_envs
+            .lock()
+            .unwrap()
+            .insert(name.clone(), Instant::now() - Duration::from_secs(1));
+        assert!(!access.allowed_envs().unwrap().contains(&name));
+        assert!(!access.temporary_envs().contains_key(&name));
     }
 
     fn fixture() -> Broker {

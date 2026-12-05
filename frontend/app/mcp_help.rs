@@ -14,6 +14,7 @@ pub fn McpHelpPanel(
     let mut copy_result = use_signal(|| None::<bool>);
     let mut saving = use_signal(|| false);
     let mut settings_error = use_signal(|| None::<String>);
+    let mut duration = use_signal(|| 10_u64);
     let refresh = use_callback(move |()| {
         status.set(None);
         spawn(async move {
@@ -21,6 +22,14 @@ pub fn McpHelpPanel(
         });
     });
     use_hook(move || refresh.call(()));
+    use_future(move || async move {
+        loop {
+            gloo_timers::future::TimeoutFuture::new(5000).await;
+            if !*saving.read() {
+                status.set(Some(api::mcp_help().await));
+            }
+        }
+    });
 
     let result = status.read();
     let help = result.as_ref().and_then(|result| result.as_ref().ok());
@@ -147,7 +156,17 @@ pub fn McpHelpPanel(
                         } else { fieldset { class: "mcp-environments",
                             disabled: *saving.read() || help.allowed_envs_error.is_some(),
                             legend { "Allowed environments" }
-                            p { class: "mcp-hint", "Choose which environments MCP clients can discover and use. None are allowed by default." }
+                            p { class: "mcp-hint", "Choose permanent access, or grant temporary access to all local MCP clients. Temporary access ends when Hitr closes." }
+                            label { r#for: "mcp-duration", "Temporary access duration " }
+                            select {
+                                id: "mcp-duration",
+                                value: "{duration}",
+                                onchange: move |event| if let Ok(value) = event.value().parse::<u64>() { duration.set(value); },
+                                option { value: "5", "5 minutes" }
+                                option { value: "10", "10 minutes" }
+                                option { value: "30", "30 minutes" }
+                                option { value: "60", "1 hour" }
+                            }
                             if envs.is_empty() {
                                 p { class: "mcp-hint", "Load a collection to choose environments." }
                             }
@@ -156,9 +175,12 @@ pub fn McpHelpPanel(
                                     let name = env.name.clone();
                                     let path = env.path.clone();
                                     let allowed = help.allowed_envs.contains(&path);
+                                    let remaining = help.temporary_envs.get(&path).copied();
                                     let mut names = help.allowed_envs.clone();
+                                    let temporary_path = path.clone();
                                     rsx! {
-                                        label { key: "{path}", class: "mcp-environment",
+                                        div { key: "{path}",
+                                        label { class: "mcp-environment",
                                             input {
                                                 r#type: "checkbox",
                                                 checked: allowed,
@@ -176,6 +198,25 @@ pub fn McpHelpPanel(
                                                 }
                                             }
                                             "{name}"
+                                        }
+                                        if !allowed {
+                                            button {
+                                                class: "btn small ghost",
+                                                r#type: "button",
+                                                onclick: move |_| {
+                                                    let name = temporary_path.clone();
+                                                    let minutes = if remaining.is_some() { 0 } else { *duration.read() };
+                                                    saving.set(true);
+                                                    settings_error.set(None);
+                                                    spawn(async move {
+                                                        if let Err(error) = api::set_mcp_temporary_env(name, minutes).await { settings_error.set(Some(error)); }
+                                                        status.set(Some(api::mcp_help().await));
+                                                        saving.set(false);
+                                                    });
+                                                },
+                                                if let Some(seconds) = remaining { "Revoke temporary access ({seconds}s left)" } else { "Grant temporarily" }
+                                            }
+                                        }
                                         }
                                     }
                                 }

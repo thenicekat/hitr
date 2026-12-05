@@ -5,6 +5,8 @@
 3. Select the **Copy configuration** icon and add the copied configuration to your MCP client. Set the server command to the installed Hitr executable and pass `mcp` as its argument.
 4. Keep Hitr open and unlock its vault. Both MCP tools pause when the vault locks or MCP is disabled.
 
+For temporary saved-request access, choose a duration under **Allowed environments** and select **Grant temporarily** beside the environment. Access expires automatically, can be revoked early, and ends when Hitr closes. A permanent checkbox grant takes precedence and remains until unchecked. These permissions apply to all local MCP clients, not a particular agent or organization. An action already sent to a remote server may complete after access is revoked.
+
 | Tool | What it does |
 | --- | --- |
 | `search_requests` | Finds saved requests by name, ID, or method and returns each request's `input_schema` and the available environments. Send an empty query to browse. Pass back `next_offset` as `offset` to get another page. |

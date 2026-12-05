@@ -128,6 +128,15 @@ pub async fn set_mcp_allowed_envs(names: Vec<String>) -> Result<(), String> {
     call_unit("set_mcp_allowed_envs", Args { names }).await
 }
 
+pub async fn set_mcp_temporary_env(name: String, minutes: u64) -> Result<(), String> {
+    #[derive(Serialize)]
+    struct Args {
+        name: String,
+        minutes: u64,
+    }
+    call_unit("set_mcp_temporary_env", Args { name, minutes }).await
+}
+
 pub async fn vault_unlock(password: &str) -> Result<(), String> {
     call_unit("vault_unlock", UnlockArgs { password }).await
 }

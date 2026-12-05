@@ -151,7 +151,8 @@ fn mcp_help(state: State<'_, AppState>) -> serde_json::Value {
             "status": status,
             "enabled": enabled,
             "full_response": state.mcp_access.full_response(),
-            "allowed_envs": state.mcp_access.allowed_envs().unwrap_or_default(),
+            "allowed_envs": state.mcp_access.permanent_envs().unwrap_or_default(),
+            "temporary_envs": state.mcp_access.temporary_envs(),
             "allowed_envs_error": state.mcp_access.allowed_envs().err(),
             "client_config": client_config
         })
@@ -175,6 +176,30 @@ fn set_mcp_full_response(state: State<'_, AppState>, enabled: bool) -> Result<()
     #[cfg(not(unix))]
     {
         let _ = (state, enabled);
+        Err("MCP is unavailable on this platform.".into())
+    }
+}
+
+#[tauri::command]
+fn set_mcp_temporary_env(
+    state: State<'_, AppState>,
+    name: String,
+    minutes: u64,
+) -> Result<(), String> {
+    #[cfg(unix)]
+    {
+        if minutes == 0 {
+            state.mcp_access.revoke_temporary(&name);
+            return Ok(());
+        }
+        state
+            .mcp_access
+            .grant_temporary(name, minutes)
+            .map_err(|e| e.to_string())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (state, name, minutes);
         Err("MCP is unavailable on this platform.".into())
     }
 }
@@ -1223,6 +1248,7 @@ pub fn run() {
             mcp_help,
             set_mcp_enabled,
             set_mcp_allowed_envs,
+            set_mcp_temporary_env,
             set_mcp_full_response,
             updates::check_update,
             updates::install_update,
