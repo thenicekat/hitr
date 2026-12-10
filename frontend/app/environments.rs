@@ -13,13 +13,15 @@ pub(super) fn EnvironmentManager(
     rsx! {
         div { class: "modal-bg", div { class: "modal environment-manager", role: "dialog", aria_modal: "true", aria_label: "Manage environments",
             h3 { "Environments" }
-            p { class: "muted", "Create or edit environments here. Choose one beside Send when you want to use it." }
-            if envs.is_empty() { p { class: "list-empty", "No environments yet. You can send a complete URL without one." } }
-            for env in envs {
-                div { class: "environment-manager-row",
-                    div { strong { "{env.name}" } small { "{env.variables.len()} variables" } }
-                    if active.as_ref() == Some(&env.name) { span { class: "environment-active", "Current" } }
-                    button { class: "btn", aria_label: "Edit {env.name}", onclick: { let env = env.clone(); move |_| on_edit.call(env.clone()) }, "Edit" }
+            p { class: "muted", "Choose an environment beside Send." }
+            div { class: "environment-manager-list",
+                if envs.is_empty() { p { class: "list-empty", "No environments yet. You can send a complete URL without one." } }
+                for env in envs {
+                    div { class: "environment-manager-row",
+                        div { strong { "{env.name}" } small { "{env.variables.len()} variables" } }
+                        if active.as_ref() == Some(&env.name) { span { class: "environment-active", "Current" } }
+                        button { class: "btn", aria_label: "Edit {env.name}", onclick: { let env = env.clone(); move |_| on_edit.call(env.clone()) }, "Edit" }
+                    }
                 }
             }
             div { class: "modal-actions",

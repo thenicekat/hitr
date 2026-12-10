@@ -88,11 +88,15 @@
 .workspace-message { flex-wrap: wrap; }
 .workspace-message span { min-width: 160px; }
 
-.environment-manager > p { font-size: 12px; line-height: 1.5; }
-.environment-manager-row { display: flex; align-items: center; gap: 14px; padding: 15px 0; border-bottom: 1px solid var(--border); }
-.environment-manager-row > div { flex: 1; min-width: 0; }
-.environment-manager-row strong { display: block; font-size: 13px; font-weight: 600; }
-.environment-manager-row small { display: block; margin-top: 4px; font-size: 12px; color: var(--fg-mute); }
+.environment-manager { display: flex; flex-direction: column; overflow: hidden; }
+.environment-manager h3 { margin-bottom: 6px; }
+.environment-manager > p { margin: 0 0 12px; font-size: 12px; line-height: 1.5; }
+.environment-manager-list { min-height: 0; overflow-y: auto; }
+.environment-manager-row { display: flex; align-items: center; gap: 12px; padding: 7px 0; border-bottom: 1px solid var(--border); }
+.environment-manager-row > div { display: flex; flex: 1; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; min-width: 0; overflow-wrap: anywhere; }
+.environment-manager-row strong { font-size: 13px; font-weight: 600; }
+.environment-manager-row small { font-size: 12px; color: var(--fg-mute); }
+.environment-manager .modal-actions { flex: none; margin-top: 12px; }
 .environment-active { color: var(--fg-mute); font-size: 12px; }
 
 .consumer-app .method-select { font-size: 12px; }
