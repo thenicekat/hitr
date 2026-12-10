@@ -657,8 +657,11 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .mcp-environments { margin: 16px 0 0; padding: 12px; border: 1px solid var(--border); border-radius: 6px; }
 .mcp-environments legend { padding: 0 4px; font-weight: 600; }
 .mcp-environments .mcp-hint { margin: 0 0 10px; }
-.mcp-environment { display: flex; align-items: center; gap: 8px; padding: 6px 0; cursor: pointer; overflow-wrap: anywhere; }
+.mcp-duration { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; margin-bottom: 6px; }
+.mcp-environment-row { display: flex; align-items: center; flex-wrap: wrap; gap: 0 12px; padding: 3px 0; }
+.mcp-environment { display: flex; flex: 1 1 140px; min-width: 0; align-items: center; gap: 8px; padding: 3px 0; cursor: pointer; overflow-wrap: anywhere; }
 .mcp-environment input { accent-color: var(--accent); }
+.mcp-temporary-action { margin-left: auto; }
 .mcp-access > button { margin-top: 8px; }
 .mcp-config { background: var(--bg); border: 1px solid var(--border); border-radius: 5px; }
 .mcp-config-bar { display: flex; align-items: center; gap: 4px; padding: 3px 4px; }

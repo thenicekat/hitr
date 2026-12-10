@@ -157,15 +157,17 @@ pub fn McpHelpPanel(
                             disabled: *saving.read() || help.allowed_envs_error.is_some(),
                             legend { "Allowed environments" }
                             p { class: "mcp-hint", "Choose permanent access, or grant temporary access to all local MCP clients. Temporary access ends when Hitr closes." }
-                            label { r#for: "mcp-duration", "Temporary access duration " }
-                            select {
-                                id: "mcp-duration",
-                                value: "{duration}",
-                                onchange: move |event| if let Ok(value) = event.value().parse::<u64>() { duration.set(value); },
-                                option { value: "5", "5 minutes" }
-                                option { value: "10", "10 minutes" }
-                                option { value: "30", "30 minutes" }
-                                option { value: "60", "1 hour" }
+                            div { class: "mcp-duration",
+                                label { r#for: "mcp-duration", "Temporary access duration" }
+                                select {
+                                    id: "mcp-duration",
+                                    value: "{duration}",
+                                    onchange: move |event| if let Ok(value) = event.value().parse::<u64>() { duration.set(value); },
+                                    option { value: "5", "5 minutes" }
+                                    option { value: "10", "10 minutes" }
+                                    option { value: "30", "30 minutes" }
+                                    option { value: "60", "1 hour" }
+                                }
                             }
                             if envs.is_empty() {
                                 p { class: "mcp-hint", "Load a collection to choose environments." }
@@ -176,10 +178,15 @@ pub fn McpHelpPanel(
                                     let path = env.path.clone();
                                     let allowed = help.allowed_envs.contains(&path);
                                     let remaining = help.temporary_envs.get(&path).copied();
+                                    let action_label = if let Some(seconds) = remaining {
+                                        format!("Revoke temporary access for {name}, {seconds} seconds left")
+                                    } else {
+                                        format!("Grant temporary access to {name}")
+                                    };
                                     let mut names = help.allowed_envs.clone();
                                     let temporary_path = path.clone();
                                     rsx! {
-                                        div { key: "{path}",
+                                        div { key: "{path}", class: "mcp-environment-row",
                                         label { class: "mcp-environment",
                                             input {
                                                 r#type: "checkbox",
@@ -201,8 +208,9 @@ pub fn McpHelpPanel(
                                         }
                                         if !allowed {
                                             button {
-                                                class: "btn small ghost",
+                                                class: "btn small ghost mcp-temporary-action",
                                                 r#type: "button",
+                                                aria_label: "{action_label}",
                                                 onclick: move |_| {
                                                     let name = temporary_path.clone();
                                                     let minutes = if remaining.is_some() { 0 } else { *duration.read() };
