@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.3.7 (2026-12-10)
+
+- Align temporary MCP access actions with their environments and improve their accessible labels.
+- Make the environment manager more compact and keep its actions visible while scrolling.
+
 ## 0.3.6 (2026-12-05)
 
 - Grant MCP clients temporary access to an environment, with automatic expiry and early revocation.
