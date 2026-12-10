@@ -105,6 +105,18 @@ pub struct Inputs {
     pub query: BTreeMap<String, Value>,
     #[serde(default)]
     pub body: BTreeMap<String, Value>,
+    #[serde(default, deserialize_with = "deserialize_json_body")]
+    #[schemars(
+        with = "Map<String, Value>",
+        description = "Complete JSON body for an opted-in saved request. Use instead of body."
+    )]
+    pub json_body: Option<Map<String, Value>>,
+}
+
+fn deserialize_json_body<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Map<String, Value>>, D::Error> {
+    Map::deserialize(deserializer).map(Some)
 }
 
 #[derive(Default)]
@@ -217,7 +229,23 @@ pub fn describe(req: &Request) -> Value {
             sections.insert(name.to_owned(), object_schema(properties));
         }
     }
+    if allows_json_body(req) {
+        sections.insert(
+            "json_body".into(),
+            json!({
+                "type": "object",
+                "description": "Replaces the saved JSON body for this call. Use instead of body."
+            }),
+        );
+    }
     object_schema(sections)
+}
+
+fn allows_json_body(req: &Request) -> bool {
+    let body = &req.http.body;
+    req.mcp_allow_json_body
+        && body.r#type.as_deref() == Some("json")
+        && !http::strip_json_comments(body.json_template().unwrap_or_default()).contains("{{")
 }
 
 fn object_schema(properties: Map<String, Value>) -> Value {
@@ -231,6 +259,14 @@ pub fn prepare(
     vault: Option<&VaultData>,
     inputs: Inputs,
 ) -> Result<reqwest::Request, &'static str> {
+    if inputs.json_body.is_some() {
+        if !allows_json_body(&req) {
+            return Err("This request does not allow a replacement JSON body. Check input_schema in search_requests.");
+        }
+        if !inputs.body.is_empty() {
+            return Err("Use either body or json_body.");
+        }
+    }
     let schema = req.mcp_schema.take().filter(|schema| schema.matches(&req));
     let available = schema
         .as_ref()
@@ -298,13 +334,20 @@ pub fn prepare(
             }
         }
     }
-    if !inputs.body.is_empty() {
+    let body = if let Some(body) = inputs.json_body {
+        Some(body)
+    } else if !inputs.body.is_empty() {
         let mut body: Map<String, Value> = match prepared.body().and_then(reqwest::Body::as_bytes) {
             Some(bytes) if !bytes.is_empty() => serde_json::from_slice(bytes)
                 .map_err(|_| "Hitr could not merge inputs into the saved JSON body.")?,
             _ => Map::new(),
         };
         body.extend(inputs.body);
+        Some(body)
+    } else {
+        None
+    };
+    if let Some(body) = body {
         prepared
             .headers_mut()
             .entry(reqwest::header::CONTENT_TYPE)
@@ -324,6 +367,60 @@ pub fn prepare(
 mod tests {
     use super::*;
     use crate::{loader, model};
+
+    #[test]
+    fn json_body_replacement_requires_a_saved_opt_in_and_preserves_body_bindings() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("create.yml");
+        std::fs::write(
+            &path,
+            "info: {name: Create}\nhttp:\n  method: POST\n  url: https://example.test/\n  body: {type: json}\n",
+        )
+        .unwrap();
+        let load = || {
+            loader::load_collection(root.path())
+                .unwrap()
+                .requests
+                .remove(0)
+        };
+        let mut req = load();
+        let client = reqwest::Client::new();
+        let replace = |req: &Request, input: Value| {
+            prepare(
+                &client,
+                req.clone(),
+                None,
+                None,
+                serde_json::from_value(input).unwrap(),
+            )
+        };
+        let replacement = json!({ "json_body": {} });
+        assert!(describe(&req)["properties"].get("json_body").is_none());
+        assert!(replace(&req, replacement.clone()).is_err());
+
+        req.mcp_allow_json_body = true;
+        loader::write_request(&req).unwrap();
+        let mut req = load();
+        assert_eq!(describe(&req)["properties"]["json_body"]["type"], "object");
+        assert!(replace(&req, replacement.clone()).is_ok());
+        assert!(replace(&req, json!({ "json_body": {}, "body": { "title": "New" } })).is_err());
+        for invalid in [json!(null), json!([]), json!("text")] {
+            assert!(serde_json::from_value::<Inputs>(json!({ "json_body": invalid })).is_err());
+        }
+
+        req.http.body.data = Some(r#"{"filters":[{"workspace":"{{workspace}}"}]}"#.into());
+        assert!(describe(&req)["properties"].get("json_body").is_none());
+        assert!(replace(&req, replacement.clone()).is_err());
+
+        req.http.body.data = None;
+        req.http.body.r#type = Some("text".into());
+        assert!(describe(&req)["properties"].get("json_body").is_none());
+        assert!(replace(&req, replacement).is_err());
+
+        req.mcp_allow_json_body = false;
+        loader::write_request(&req).unwrap();
+        assert!(!load().mcp_allow_json_body);
+    }
 
     #[test]
     fn recovers_and_applies_inputs_without_rewriting_saved_requests() {

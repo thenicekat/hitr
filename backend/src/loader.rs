@@ -407,6 +407,7 @@ pub fn create_request_file(
             ..Default::default()
         },
         mcp_schema: None,
+        mcp_allow_json_body: false,
         path: file.to_string_lossy().to_string(),
         rel_path: String::new(),
         id: String::new(),

@@ -250,7 +250,7 @@ struct SendRequest {
     environment: Option<String>,
     #[serde(default)]
     #[schemars(
-        description = "Optional query and JSON body values for this call. Use the request's input_schema from search_requests."
+        description = "Optional query values and a typed body or complete JSON body for this call. Use the request's input_schema from search_requests."
     )]
     inputs: mcp_inputs::Inputs,
 }
@@ -265,7 +265,7 @@ impl Broker {
     }
 
     #[tool(
-        description = "Send a saved request with a chosen environment and optional typed inputs from its input_schema. Requires an unlocked vault and may change remote data."
+        description = "Send a saved request with a chosen environment and optional inputs from its input_schema. Requires an unlocked vault and may change remote data."
     )]
     async fn send_request(&self, Parameters(input): Parameters<SendRequest>) -> CallToolResult {
         tool_result(self.send(input).await)
@@ -883,6 +883,47 @@ mod tests {
                 .to_lowercase()
                 .contains("authorization: bearer fixture-token\r\n"));
         }
+    }
+
+    #[tokio::test]
+    async fn mcp_sends_an_opted_in_nested_json_body_with_saved_auth() {
+        let (base, certificate, server) = https_server(|_| vec![ok_response()]);
+        let mut broker = fixture();
+        broker.client = http_client_builder()
+            .add_root_certificate(certificate)
+            .build()
+            .unwrap();
+        {
+            let mut collection = broker.collection.lock().unwrap();
+            let collection = collection.as_mut().unwrap();
+            let env = &mut collection.envs[0];
+            env.variables[0].value = base;
+            env.variables[1].secret = false;
+            env.variables[1].value = "fixture-token".into();
+            let req = &mut collection.requests[0];
+            req.http.method = "POST".into();
+            req.http.body.r#type = Some("json".into());
+            req.http.body.data = Some(r#"{"widget":"saved example"}"#.into());
+            req.mcp_allow_json_body = true;
+        }
+        let payload = json!({
+            "layout": [{"layout": [{"position": {"x": 0}, "reference_id": "turns"}]}],
+            "widgets": [{"reference_id": "turns", "widget": "widget-1"}],
+            "filters": [{"expression": {"operands": [{"condition": {"key": "{{literal}}"}}]}}]
+        });
+        let input = serde_json::from_value(json!({
+            "request_id": "widgets/list.yml",
+            "environment": "sandbox",
+            "inputs": {"json_body": payload}
+        }))
+        .unwrap();
+        assert_eq!(broker.send(input).await.unwrap()["status"], 200);
+        let requests = server.join().unwrap();
+        let (headers, body) = requests[0].split_once("\r\n\r\n").unwrap();
+        assert!(headers.starts_with("POST /widgets "));
+        assert!(headers.contains("authorization: Bearer fixture-token"));
+        assert!(headers.contains("content-type: application/json"));
+        assert_eq!(serde_json::from_str::<Value>(body).unwrap(), payload);
     }
 
     #[tokio::test]

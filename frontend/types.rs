@@ -68,6 +68,7 @@ pub struct Request {
     pub info: Info,
     pub http: HttpSpec,
     pub mcp_schema: Option<serde_json::Value>,
+    pub mcp_allow_json_body: bool,
     pub path: String,
     pub rel_path: String,
     pub id: String,

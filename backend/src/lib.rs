@@ -597,6 +597,7 @@ fn duplicate_request(state: State<AppState>, request_id: String) -> Result<Strin
     };
     let mut new_req = src.clone();
     new_req.info.name = format!("{} (copy)", src.info.name);
+    new_req.mcp_allow_json_body = false;
     new_req.path = new_path.to_string_lossy().to_string();
     new_req.rel_path = String::new();
     new_req.id = String::new();

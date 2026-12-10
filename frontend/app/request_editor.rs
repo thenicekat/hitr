@@ -173,7 +173,11 @@ pub(super) fn RequestEditor(
                 }
             }
             div { class: "req-line request-address-line",
-                select { class: "method-select method-{draft.read().http.method.to_lowercase()}", aria_label: "HTTP method", value: "{draft.read().http.method}", onchange: move |event| draft.write().http.method = event.value(),
+                select { class: "method-select method-{draft.read().http.method.to_lowercase()}", aria_label: "HTTP method", value: "{draft.read().http.method}", onchange: move |event| {
+                        let mut req = draft.write();
+                        req.http.method = event.value();
+                        req.mcp_allow_json_body = false;
+                    },
                     for method in ["GET","POST","PUT","PATCH","DELETE","HEAD","OPTIONS"] { option { value: method, "{method}" } }
                 }
                 input { class: "url-input", aria_label: "Request URL or cURL command", placeholder: "Enter a URL or paste cURL", value: "{draft.read().http.url}",
@@ -181,10 +185,19 @@ pub(super) fn RequestEditor(
                         let value = event.value();
                         if value.trim_start().starts_with("curl ") {
                             spawn(async move { match api::parse_curl(&value).await {
-                                Ok(parsed) => { draft.write().http = parsed.http; on_toast.call("cURL ready to send. Credentials stay in memory until saved securely.".into()); }
+                                Ok(parsed) => {
+                                    let mut req = draft.write();
+                                    req.http = parsed.http;
+                                    req.mcp_allow_json_body = false;
+                                    on_toast.call("cURL ready to send. Credentials stay in memory until saved securely.".into());
+                                }
                                 Err(message) => on_error.call(message),
                             } });
-                        } else { draft.write().http.url = value; }
+                        } else {
+                            let mut req = draft.write();
+                            req.http.url = value;
+                            req.mcp_allow_json_body = false;
+                        }
                     },
                     onblur: move |_| {
                         let url = draft.peek().http.url.clone();
@@ -223,7 +236,11 @@ pub(super) fn RequestEditor(
                     },
                     EditorTab::Body => rsx! {
                         div { class: "body-type-row",
-                            for (kind,label) in [("","None"),("json","JSON"),("text","Text")] { button { class: if draft.read().http.body.kind.as_deref().unwrap_or_default() == kind { "tab active" } else { "tab" }, onclick: move |_| draft.write().http.body.kind = if kind.is_empty() { None } else { Some(kind.into()) }, "{label}" } }
+                            for (kind,label) in [("","None"),("json","JSON"),("text","Text")] { button { class: if draft.read().http.body.kind.as_deref().unwrap_or_default() == kind { "tab active" } else { "tab" }, onclick: move |_| {
+                                let mut req = draft.write();
+                                req.http.body.kind = if kind.is_empty() { None } else { Some(kind.into()) };
+                                if kind != "json" { req.mcp_allow_json_body = false; }
+                            }, "{label}" } }
                             if draft.read().http.body.kind.as_deref() == Some("json") {
                                 button { class: "btn small ghost", onclick: move |_| {
                                     let body = draft.peek().http.body.clone(); let raw = body.data.or(body.json).or(body.text).unwrap_or_default();
@@ -244,6 +261,16 @@ pub(super) fn RequestEditor(
                                             area.set_value(&value); let _ = area.set_selection_start(Some(start as u32)); let _ = area.set_selection_end(Some(end as u32)); draft.write().http.body.data = Some(value);
                                         }
                                     }
+                                }
+                            }
+                            if draft.read().http.body.kind.as_deref() == Some("json") {
+                                label { class: "body-mcp-option",
+                                    input {
+                                        r#type: "checkbox",
+                                        checked: draft.read().mcp_allow_json_body,
+                                        onchange: move |event| draft.write().mcp_allow_json_body = event.checked(),
+                                    }
+                                    "Allow MCP to replace this JSON body"
                                 }
                             }
                         } else { p { class: "muted", "This request has no body." } }

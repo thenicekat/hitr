@@ -93,6 +93,8 @@ pub struct Request {
     pub http: HttpSpec,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mcp_schema: Option<crate::mcp_inputs::InputSchema>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mcp_allow_json_body: bool,
 
     // runtime metadata — stripped before yaml write in loader
     #[serde(default, skip_serializing_if = "String::is_empty")]
