@@ -1,7 +1,7 @@
 //! Small local preferences shared by collections and the desktop shell.
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
 };
 
@@ -18,6 +18,8 @@ pub struct Preferences {
     pub root: String,
     pub recent: Vec<String>,
     pub sessions: BTreeMap<String, Session>,
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub mcp_json_body_collections: BTreeSet<String>,
     pub history_enabled: bool,
     pub side_by_side: bool,
 }
@@ -27,6 +29,7 @@ impl Default for Preferences {
             root: String::new(),
             recent: Vec::new(),
             sessions: BTreeMap::new(),
+            mcp_json_body_collections: BTreeSet::new(),
             history_enabled: true,
             side_by_side: false,
         }

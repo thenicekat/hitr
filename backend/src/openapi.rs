@@ -824,7 +824,6 @@ pub fn import_with_credentials(
                 auth_config: None,
             },
             mcp_schema: Some(mcp_schema(&spec, method, path, op)),
-            mcp_allow_json_body: false,
             path: file.to_string_lossy().to_string(),
             rel_path: String::new(),
             id: String::new(),

@@ -120,6 +120,15 @@ pub async fn set_mcp_full_response(enabled: bool) -> Result<(), String> {
     call_unit("set_mcp_full_response", Args { enabled }).await
 }
 
+pub async fn set_mcp_allow_json_body(root: &str, enabled: bool) -> Result<(), String> {
+    #[derive(Serialize)]
+    struct Args<'a> {
+        root: &'a str,
+        enabled: bool,
+    }
+    call_unit("set_mcp_allow_json_body", Args { root, enabled }).await
+}
+
 pub async fn set_mcp_allowed_envs(names: Vec<String>) -> Result<(), String> {
     #[derive(Serialize)]
     struct Args {

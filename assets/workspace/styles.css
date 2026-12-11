@@ -317,7 +317,6 @@ body { overflow: hidden; }
 }
 .body-editor { display: flex; flex-direction: column; gap: 8px; }
 .body-type-row { display: flex; align-items: center; gap: 8px; }
-.body-mcp-option { display: flex; align-items: center; gap: 8px; margin-top: 6px; font-size: 12px; }
 .body-text {
   width: 100%;
   min-height: 200px;

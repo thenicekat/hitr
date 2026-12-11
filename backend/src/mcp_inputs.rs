@@ -108,7 +108,7 @@ pub struct Inputs {
     #[serde(default, deserialize_with = "deserialize_json_body")]
     #[schemars(
         with = "Map<String, Value>",
-        description = "Complete JSON body for an opted-in saved request. Use instead of body."
+        description = "Complete JSON body when the collection allows replacement. Use instead of body."
     )]
     pub json_body: Option<Map<String, Value>>,
 }
@@ -207,7 +207,7 @@ impl InputSchema {
     }
 }
 
-pub fn describe(req: &Request) -> Value {
+pub fn describe(req: &Request, allow_json_body: bool) -> Value {
     let available = req
         .mcp_schema
         .as_ref()
@@ -229,7 +229,7 @@ pub fn describe(req: &Request) -> Value {
             sections.insert(name.to_owned(), object_schema(properties));
         }
     }
-    if allows_json_body(req) {
+    if allow_json_body && can_replace_json_body(req) {
         sections.insert(
             "json_body".into(),
             json!({
@@ -241,10 +241,9 @@ pub fn describe(req: &Request) -> Value {
     object_schema(sections)
 }
 
-fn allows_json_body(req: &Request) -> bool {
+fn can_replace_json_body(req: &Request) -> bool {
     let body = &req.http.body;
-    req.mcp_allow_json_body
-        && body.r#type.as_deref() == Some("json")
+    body.r#type.as_deref() == Some("json")
         && !http::strip_json_comments(body.json_template().unwrap_or_default()).contains("{{")
 }
 
@@ -258,9 +257,10 @@ pub fn prepare(
     env: Option<&crate::model::Env>,
     vault: Option<&VaultData>,
     inputs: Inputs,
+    allow_json_body: bool,
 ) -> Result<reqwest::Request, &'static str> {
     if inputs.json_body.is_some() {
-        if !allows_json_body(&req) {
+        if !allow_json_body || !can_replace_json_body(&req) {
             return Err("This request does not allow a replacement JSON body. Check input_schema in search_requests.");
         }
         if !inputs.body.is_empty() {
@@ -369,57 +369,55 @@ mod tests {
     use crate::{loader, model};
 
     #[test]
-    fn json_body_replacement_requires_a_saved_opt_in_and_preserves_body_bindings() {
-        let root = tempfile::tempdir().unwrap();
-        let path = root.path().join("create.yml");
-        std::fs::write(
-            &path,
-            "info: {name: Create}\nhttp:\n  method: POST\n  url: https://example.test/\n  body: {type: json}\n",
+    fn json_body_replacement_requires_collection_access_and_preserves_body_bindings() {
+        let mut req: Request = serde_yaml::from_str(
+            "http:\n  method: POST\n  url: https://example.test/\n  body: {type: json}\n",
         )
         .unwrap();
-        let load = || {
-            loader::load_collection(root.path())
-                .unwrap()
-                .requests
-                .remove(0)
-        };
-        let mut req = load();
         let client = reqwest::Client::new();
-        let replace = |req: &Request, input: Value| {
+        let replace = |req: &Request, input: Value, allow_json_body| {
             prepare(
                 &client,
                 req.clone(),
                 None,
                 None,
                 serde_json::from_value(input).unwrap(),
+                allow_json_body,
             )
         };
         let replacement = json!({ "json_body": {} });
-        assert!(describe(&req)["properties"].get("json_body").is_none());
-        assert!(replace(&req, replacement.clone()).is_err());
+        assert!(describe(&req, false)["properties"]
+            .get("json_body")
+            .is_none());
+        assert!(replace(&req, replacement.clone(), false).is_err());
 
-        req.mcp_allow_json_body = true;
-        loader::write_request(&req).unwrap();
-        let mut req = load();
-        assert_eq!(describe(&req)["properties"]["json_body"]["type"], "object");
-        assert!(replace(&req, replacement.clone()).is_ok());
-        assert!(replace(&req, json!({ "json_body": {}, "body": { "title": "New" } })).is_err());
+        assert_eq!(
+            describe(&req, true)["properties"]["json_body"]["type"],
+            "object"
+        );
+        assert!(replace(&req, replacement.clone(), true).is_ok());
+        assert!(replace(
+            &req,
+            json!({ "json_body": {}, "body": { "title": "New" } }),
+            true
+        )
+        .is_err());
         for invalid in [json!(null), json!([]), json!("text")] {
             assert!(serde_json::from_value::<Inputs>(json!({ "json_body": invalid })).is_err());
         }
 
         req.http.body.data = Some(r#"{"filters":[{"workspace":"{{workspace}}"}]}"#.into());
-        assert!(describe(&req)["properties"].get("json_body").is_none());
-        assert!(replace(&req, replacement.clone()).is_err());
+        assert!(describe(&req, true)["properties"]
+            .get("json_body")
+            .is_none());
+        assert!(replace(&req, replacement.clone(), true).is_err());
 
         req.http.body.data = None;
         req.http.body.r#type = Some("text".into());
-        assert!(describe(&req)["properties"].get("json_body").is_none());
-        assert!(replace(&req, replacement).is_err());
-
-        req.mcp_allow_json_body = false;
-        loader::write_request(&req).unwrap();
-        assert!(!load().mcp_allow_json_body);
+        assert!(describe(&req, true)["properties"]
+            .get("json_body")
+            .is_none());
+        assert!(replace(&req, replacement, true).is_err());
     }
 
     #[test]
@@ -515,13 +513,13 @@ http:
         let collection = loader::load_collection(root).unwrap();
         let get_req = &collection.requests[0];
         let post_req = &collection.requests[1];
-        let schema = describe(get_req);
+        let schema = describe(get_req, false);
         let query = &schema["properties"]["query"]["properties"];
         assert_eq!(query["labels"]["items"]["type"], "string");
         assert_eq!(query["limit"]["type"], "integer");
         assert!(query.get("region").is_none());
         assert!(query.get("Authorization").is_none());
-        let schema = describe(post_req);
+        let schema = describe(post_req, false);
         let body = &schema["properties"]["body"]["properties"];
         assert!(body.get("workspace").is_none());
         assert!(body.get("password").is_none());
@@ -556,6 +554,7 @@ http:
             Some(&env),
             None,
             inputs(json!({"query":{"labels":["a&b", "{{region}}"],"limit":10}})),
+            false,
         )
         .unwrap();
         let pairs: Vec<_> = get_http.url().query_pairs().into_owned().collect();
@@ -575,6 +574,7 @@ http:
             Some(&env),
             None,
             inputs(json!({"body":{"labels":["{{region}}"],"limit":10, "caveats":[{"key":{"object":"target","attribute":"resource_name"},"operator":"eq","value":{"string_value":"quarterly_report"}}]}})),
+            false,
         )
         .unwrap();
         let bytes = post_http.body().unwrap().as_bytes().unwrap();
@@ -601,7 +601,7 @@ http:
             ),
             (post_req, json!({"body":{"caveats":[{"unknown":true}]}})),
         ] {
-            assert!(prepare(&client, req.clone(), Some(&env), None, inputs(input)).is_err());
+            assert!(prepare(&client, req.clone(), Some(&env), None, inputs(input), false).is_err());
         }
         assert_eq!(std::fs::read_to_string(root.join("get.yml")).unwrap(), get);
         assert_eq!(
@@ -616,7 +616,7 @@ http:
         legacy_schema.version = 0;
         legacy_schema.body.remove("caveats");
         crate::openapi::recover_mcp_schemas(root, std::slice::from_mut(&mut legacy));
-        assert!(describe(&legacy)["properties"]["body"]["properties"]
+        assert!(describe(&legacy, false)["properties"]["body"]["properties"]
             .get("caveats")
             .is_some());
         std::fs::remove_file(spec).unwrap();
@@ -630,6 +630,6 @@ http:
             .iter()
             .find(|req| req.id.starts_with("imported/") && req.http.method == "GET")
             .unwrap();
-        assert_eq!(describe(imported), describe(get_req));
+        assert_eq!(describe(imported, false), describe(get_req, false));
     }
 }

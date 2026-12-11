@@ -237,7 +237,6 @@ pub fn parse_curl(input: &str) -> Result<Request, String> {
             auth_config,
         },
         mcp_schema: None,
-        mcp_allow_json_body: false,
         path: String::new(),
         rel_path: String::new(),
         id: String::new(),

@@ -6,7 +6,7 @@ use rmcp::model::{CallToolResult, ContentBlock};
 use rmcp::{schemars, tool, tool_router, ServiceExt};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{File, OpenOptions};
 use std::io;
 use std::os::unix::fs::{DirBuilderExt, FileTypeExt, OpenOptionsExt, PermissionsExt};
@@ -32,6 +32,7 @@ pub(super) enum Status {
 pub(super) struct Access {
     enabled: Mutex<bool>,
     full_response: Mutex<bool>,
+    json_body_collections: Mutex<BTreeSet<String>>,
     allowed_envs: Mutex<Result<Vec<String>, String>>,
     temporary_envs: Mutex<BTreeMap<String, Instant>>,
     revoked: watch::Sender<()>,
@@ -42,6 +43,7 @@ impl Access {
         Self {
             enabled: Mutex::new(enabled),
             full_response: Mutex::new(false),
+            json_body_collections: Mutex::new(BTreeSet::new()),
             allowed_envs: Mutex::new(Ok(Vec::new())),
             temporary_envs: Mutex::new(BTreeMap::new()),
             revoked: watch::channel(()).0,
@@ -52,6 +54,9 @@ impl Access {
         let access = Self::new(enabled_path().is_ok_and(|path| path.is_file()));
         *access.full_response.lock().unwrap() =
             full_response_path().is_ok_and(|path| path.is_file());
+        if let Ok(preferences) = crate::workspace::read() {
+            *access.json_body_collections.lock().unwrap() = preferences.mcp_json_body_collections;
+        }
         *access.allowed_envs.lock().unwrap() = (|| -> io::Result<Vec<String>> {
             let path = allowed_envs_path()?;
             match std::fs::read(path) {
@@ -66,6 +71,29 @@ impl Access {
 
     pub(super) fn full_response(&self) -> bool {
         *self.full_response.lock().unwrap()
+    }
+
+    pub(super) fn allows_json_body(&self, root: &str) -> bool {
+        self.json_body_collections.lock().unwrap().contains(root)
+    }
+
+    pub(super) fn set_allow_json_body(&self, root: &str, enabled: bool) -> Result<(), String> {
+        let mut collections = self.json_body_collections.lock().unwrap();
+        crate::workspace::update(|preferences| {
+            let permitted = &mut preferences.mcp_json_body_collections;
+            if enabled {
+                permitted.insert(root.to_owned());
+            } else {
+                permitted.remove(root);
+            }
+        })?;
+        if enabled {
+            collections.insert(root.to_owned());
+        } else {
+            collections.remove(root);
+            self.revoke();
+        }
+        Ok(())
     }
 
     pub(super) fn set_full_response(&self, enabled: bool) -> io::Result<()> {
@@ -301,6 +329,7 @@ impl Broker {
             .map_err(|_| "MCP environment restrictions could not be loaded.")?;
         let collection = self.collection.lock().unwrap();
         let collection = collection.as_ref().ok_or(NO_COLLECTION)?;
+        let allow_json_body = self.access.allows_json_body(&collection.root);
         let query = input.query.to_lowercase();
         let words: Vec<_> = query.split_whitespace().collect();
         let mut found = collection
@@ -320,7 +349,7 @@ impl Broker {
                     "request_id": req.id,
                     "name": req.info.name,
                     "method": req.http.method,
-                    "input_schema": mcp_inputs::describe(req),
+                    "input_schema": mcp_inputs::describe(req, allow_json_body),
                 })
             })
             .collect();
@@ -342,7 +371,7 @@ impl Broker {
     fn selection(
         &self,
         input: &SendRequest,
-    ) -> Result<(model::Request, Option<model::Env>), &'static str> {
+    ) -> Result<(model::Request, model::Env, bool), &'static str> {
         let allowed = self
             .access
             .allowed_envs()
@@ -363,11 +392,15 @@ impl Broker {
             if env.path.is_empty() || !allowed.contains(&env.path) {
                 return Err("Environment is unavailable.");
             }
-            Some(env.clone())
+            env.clone()
         } else {
             return Err("Choose an allowed environment.");
         };
-        Ok((req.clone(), env))
+        Ok((
+            req.clone(),
+            env,
+            self.access.allows_json_body(&collection.root),
+        ))
     }
 
     async fn send(&self, input: SendRequest) -> Result<Value, &'static str> {
@@ -377,7 +410,7 @@ impl Broker {
             .requests
             .try_acquire()
             .map_err(|_| "Hitr is busy. Retry shortly.")?;
-        let (req, env) = self.selection(&input)?;
+        let (req, env, allow_json_body) = self.selection(&input)?;
         let vault = {
             let cache = self.vault.cache.lock().unwrap();
             if self.vault.password.lock().unwrap().is_none() {
@@ -388,9 +421,10 @@ impl Broker {
         let request = mcp_inputs::prepare(
             &self.client,
             req,
-            env.as_ref(),
+            Some(&env),
             vault.as_ref(),
             input.inputs,
+            allow_json_body,
         )?;
         let secrets = response_secrets(&request, vault.as_ref());
         let full_response = self.access.full_response();
@@ -886,8 +920,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn mcp_sends_an_opted_in_nested_json_body_with_saved_auth() {
-        let (base, certificate, server) = https_server(|_| vec![ok_response()]);
+    async fn mcp_sends_nested_json_for_multiple_requests_in_one_enabled_collection() {
+        let (base, certificate, server) = https_server(|_| vec![ok_response(), ok_response()]);
         let mut broker = fixture();
         broker.client = http_client_builder()
             .add_root_certificate(certificate)
@@ -896,6 +930,7 @@ mod tests {
         {
             let mut collection = broker.collection.lock().unwrap();
             let collection = collection.as_mut().unwrap();
+            collection.root = "/test".into();
             let env = &mut collection.envs[0];
             env.variables[0].value = base;
             env.variables[1].secret = false;
@@ -904,26 +939,78 @@ mod tests {
             req.http.method = "POST".into();
             req.http.body.r#type = Some("json".into());
             req.http.body.data = Some(r#"{"widget":"saved example"}"#.into());
-            req.mcp_allow_json_body = true;
+            let mut dashboard = req.clone();
+            dashboard.id = "dashboards/create.yml".into();
+            dashboard.http.url = "{{baseUrl}}/dashboards".into();
+            collection.requests.push(dashboard);
         }
         let payload = json!({
             "layout": [{"layout": [{"position": {"x": 0}, "reference_id": "turns"}]}],
             "widgets": [{"reference_id": "turns", "widget": "widget-1"}],
             "filters": [{"expression": {"operands": [{"condition": {"key": "{{literal}}"}}]}}]
         });
-        let input = serde_json::from_value(json!({
-            "request_id": "widgets/list.yml",
-            "environment": "sandbox",
-            "inputs": {"json_body": payload}
-        }))
-        .unwrap();
-        assert_eq!(broker.send(input).await.unwrap()["status"], 200);
+        let input = |request_id, environment| {
+            serde_json::from_value(json!({
+                "request_id": request_id,
+                "environment": environment,
+                "inputs": {"json_body": payload}
+            }))
+            .unwrap()
+        };
+        let advertised = || {
+            let results = broker
+                .search(Search {
+                    query: String::new(),
+                    offset: 0,
+                })
+                .unwrap();
+            results["requests"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|request| {
+                    request["input_schema"]["properties"]
+                        .get("json_body")
+                        .is_some()
+                })
+                .count()
+        };
+        assert_eq!(advertised(), 0);
+        assert!(broker
+            .send(input("widgets/list.yml", "sandbox"))
+            .await
+            .is_err());
+        broker
+            .access
+            .json_body_collections
+            .lock()
+            .unwrap()
+            .insert("/test".into());
+        assert_eq!(advertised(), 2);
+        assert!(broker
+            .send(input("widgets/list.yml", "other"))
+            .await
+            .is_err());
+        for id in ["widgets/list.yml", "dashboards/create.yml"] {
+            assert_eq!(
+                broker.send(input(id, "sandbox")).await.unwrap()["status"],
+                200
+            );
+        }
+        broker.collection.lock().unwrap().as_mut().unwrap().root = "/other".into();
+        assert_eq!(advertised(), 0);
+        assert!(broker
+            .send(input("dashboards/create.yml", "sandbox"))
+            .await
+            .is_err());
         let requests = server.join().unwrap();
-        let (headers, body) = requests[0].split_once("\r\n\r\n").unwrap();
-        assert!(headers.starts_with("POST /widgets "));
-        assert!(headers.contains("authorization: Bearer fixture-token"));
-        assert!(headers.contains("content-type: application/json"));
-        assert_eq!(serde_json::from_str::<Value>(body).unwrap(), payload);
+        for (request, path) in requests.iter().zip(["/widgets", "/dashboards"]) {
+            let (headers, body) = request.split_once("\r\n\r\n").unwrap();
+            assert!(headers.starts_with(&format!("POST {path} ")));
+            assert!(headers.contains("authorization: Bearer fixture-token"));
+            assert!(headers.contains("content-type: application/json"));
+            assert_eq!(serde_json::from_str::<Value>(body).unwrap(), payload);
+        }
     }
 
     #[tokio::test]

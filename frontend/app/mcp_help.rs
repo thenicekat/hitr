@@ -151,6 +151,39 @@ pub fn McpHelpPanel(
                         p { id: "mcp-full-response-scope", class: "mcp-hint",
                             "Send the entire text response to your MCP client and LLM with known credentials and common JSON token fields replaced by [REDACTED]. Removes the 128 KiB limit. Other sensitive data may still be included. Off by default; remembered across launches."
                         }
+                        if !help.collection_root.is_empty() {
+                            div { class: "mcp-access-row",
+                                label { r#for: "mcp-allow-json-body", "Allow full JSON bodies" }
+                                input {
+                                    id: "mcp-allow-json-body",
+                                    class: "mcp-switch",
+                                    r#type: "checkbox",
+                                    role: "switch",
+                                    aria_describedby: "mcp-json-body-scope",
+                                    checked: help.allow_json_body,
+                                    disabled: *saving.read(),
+                                    onchange: {
+                                        let root = help.collection_root.clone();
+                                        move |event| {
+                                            let root = root.clone();
+                                            let enabled = event.checked();
+                                            saving.set(true);
+                                            settings_error.set(None);
+                                            spawn(async move {
+                                                if let Err(error) = api::set_mcp_allow_json_body(&root, enabled).await {
+                                                    settings_error.set(Some(error));
+                                                }
+                                                status.set(Some(api::mcp_help().await));
+                                                saving.set(false);
+                                            });
+                                        }
+                                    }
+                                }
+                            }
+                            p { id: "mcp-json-body-scope", class: "mcp-hint",
+                                "Let MCP clients supply the entire JSON body for eligible saved requests in this collection and its allowed environments. The API validates the supplied body."
+                            }
+                        }
                         if vault_locked {
                             button { class: "btn small", onclick: move |_| on_unlock.call(()), "Unlock to view environments…" }
                         } else { fieldset { class: "mcp-environments",

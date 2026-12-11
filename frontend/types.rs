@@ -68,7 +68,6 @@ pub struct Request {
     pub info: Info,
     pub http: HttpSpec,
     pub mcp_schema: Option<serde_json::Value>,
-    pub mcp_allow_json_body: bool,
     pub path: String,
     pub rel_path: String,
     pub id: String,
@@ -178,6 +177,10 @@ pub struct FiredResponse {
 pub struct McpHelp {
     #[serde(default)]
     pub full_response: bool,
+    #[serde(default)]
+    pub allow_json_body: bool,
+    #[serde(default)]
+    pub collection_root: String,
     pub status: McpStatus,
     pub enabled: bool,
     pub client_config: Option<String>,

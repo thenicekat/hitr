@@ -712,7 +712,7 @@ pub fn App() -> Element {
                         on_manage_env: move |_| modal.set(Modal::ManageEnvs),
                         on_toast: move |message| toast.set(Some(message)),
                         on_error: move |message| error.set(Some(message)),
-                        on_duplicate: move |_| { let mut copy = draft(); copy.id.clear(); copy.path.clear(); copy.rel_path.clear(); copy.revision.clear(); copy.mcp_allow_json_body = false; copy.info.name = format!("{} copy", copy.info.name); scratch.set(copy); navigate.call(None); },
+                        on_duplicate: move |_| { let mut copy = draft(); copy.id.clear(); copy.path.clear(); copy.rel_path.clear(); copy.revision.clear(); copy.info.name = format!("{} copy", copy.info.name); scratch.set(copy); navigate.call(None); },
                         on_delete: move |_| { let req = draft(); spawn(async move { match api::delete_request(&req).await { Ok(()) => { selected_req.set(None); load_all.call(()); toast.set(Some("Request moved to deleted files. Restore it from Settings.".into())); }, Err(message) => error.set(Some(message)) } }); },
                     }
                     div { id: "response-divider", class: "workspace-divider", role: "separator", tabindex: "0", aria_label: "Resize request and response", aria_orientation: "horizontal" }

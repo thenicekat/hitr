@@ -147,10 +147,13 @@ fn mcp_help(state: State<'_, AppState>) -> serde_json::Value {
             }))
             .expect("Hitr MCP client configuration is serializable")
         });
+        let collection_root = get_root(state.clone());
         serde_json::json!({
             "status": status,
             "enabled": enabled,
             "full_response": state.mcp_access.full_response(),
+            "allow_json_body": state.mcp_access.allows_json_body(&collection_root),
+            "collection_root": collection_root,
             "allowed_envs": state.mcp_access.permanent_envs().unwrap_or_default(),
             "temporary_envs": state.mcp_access.temporary_envs(),
             "allowed_envs_error": state.mcp_access.allowed_envs().err(),
@@ -176,6 +179,27 @@ fn set_mcp_full_response(state: State<'_, AppState>, enabled: bool) -> Result<()
     #[cfg(not(unix))]
     {
         let _ = (state, enabled);
+        Err("MCP is unavailable on this platform.".into())
+    }
+}
+
+#[tauri::command]
+fn set_mcp_allow_json_body(
+    state: State<'_, AppState>,
+    root: String,
+    enabled: bool,
+) -> Result<(), String> {
+    #[cfg(unix)]
+    {
+        let active_root = state.root.lock().unwrap();
+        if root.is_empty() || active_root.to_string_lossy() != root {
+            return Err("Collection changed. Reopen the MCP panel and try again.".into());
+        }
+        state.mcp_access.set_allow_json_body(&root, enabled)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (state, root, enabled);
         Err("MCP is unavailable on this platform.".into())
     }
 }
@@ -597,7 +621,6 @@ fn duplicate_request(state: State<AppState>, request_id: String) -> Result<Strin
     };
     let mut new_req = src.clone();
     new_req.info.name = format!("{} (copy)", src.info.name);
-    new_req.mcp_allow_json_body = false;
     new_req.path = new_path.to_string_lossy().to_string();
     new_req.rel_path = String::new();
     new_req.id = String::new();
@@ -1251,6 +1274,7 @@ pub fn run() {
             set_mcp_allowed_envs,
             set_mcp_temporary_env,
             set_mcp_full_response,
+            set_mcp_allow_json_body,
             updates::check_update,
             updates::install_update,
             vault_unlock,
