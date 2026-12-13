@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.4.0 (2026-12-14)
+
+- Choose Fully approved or Approval required per environment, with an independent expiry. Approval required asks before every MCP send, including GET and HEAD. Existing permanent grants remain fully approved.
+- Inspect recent MCP activity in memory and pause agent access by locking the vault from the floating panel.
+- Allow complete JSON request bodies per collection when explicitly enabled in MCP settings.
+- Open APIs directly from the welcome screen and try three public sample collections, including an isolated MCP demo.
+
 ## 0.3.7 (2026-12-10)
 
 - Align temporary MCP access actions with their environments and improve their accessible labels.
