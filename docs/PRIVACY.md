@@ -2,6 +2,10 @@
 
 Hitr has no account, cloud sync, or telemetry. Requests go to the addresses you configure. Installed macOS builds check GitHub Releases for updates at launch and every 24 hours. Optional MCP clients can access saved requests only after you enable agent access, allow environments, and unlock credentials.
 
+## Agent activity
+
+Hitr keeps active MCP calls and up to 20 finished calls in memory for the app session. Activity includes the saved name, environment, method, start time and outcome, plus HTTP status and latency when available. Calls in both approval modes appear. Timed grants live in memory. Hitr stores ongoing grants by environment file path and mode in `mcp-allowed-environments.json`. Pending reviews can also show a destination and a redacted body preview. Hitr removes the preview from the feed when the review ends. It does not save the feed to response history. Locking the vault pauses MCP and leaves existing activity metadata visible.
+
 ## What is encrypted
 
 The local age-encrypted vault stores secret environment variables and supported literal request credentials saved through Hitr: Bearer/API-key/Basic passwords and recognized sensitive headers or query fields. Collection files store references to those saved values. Known request credentials are redacted from persisted response history. Redaction cannot identify all sensitive API data.

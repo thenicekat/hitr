@@ -1,57 +1,49 @@
 # Hitr
 
-A private workspace for API requests, notes, tasks, and quiet reminders on your Mac. No account, cloud sync, or telemetry.
+**Give your coding agent five minutes of API access without pasting a key into chat.**
 
-Hitr opens with its floating notes icon. Write a thought, turn a line into a task, or set a quiet reminder. Open **APIs** from the note header when you need to work with requests; **Notes** takes you back.
+Hitr is a local API client for Apple Silicon Macs. Save a request once, run it yourself or let an agent call it through MCP. Hitr attaches your credentials on your Mac. No Hitr account, cloud sync or telemetry.
 
-## Get started
+[Download for macOS](https://github.com/thenicekat/hitr/releases/latest) · [Try the demo](examples/README.md) · [Connect an agent](docs/AGENT_ACCESS.md) · [Quick start](docs/QUICKSTART.md)
 
-Download the Apple Silicon DMG from [GitHub Releases](https://github.com/thenicekat/hitr/releases/latest), open it, and drag Hitr to Applications. Current builds support Apple Silicon Macs. Intel, Windows, and Linux releases are not currently provided.
+![Hitr shows an approved GET, asks before a POST, and records the decision in the floating activity panel.](docs/media/agent-activity.gif)
 
-Hitr uses the existing ad-hoc macOS build and may require macOS approval on first launch. Automatic updates continue through the existing release workflow. See [release instructions](docs/RELEASING.md).
+*Demo with sample data. Request approvals require Hitr 0.4.0 or later.*
 
-- [Quick start](docs/QUICKSTART.md)
-- [Privacy, storage, and recovery](docs/PRIVACY.md)
-- [Report a problem or request a feature](https://github.com/thenicekat/hitr/issues/new/choose)
-- [Release notes](CHANGELOG.md)
+## Try it without a key
 
-## APIs
+1. Open Hitr’s floating icon and choose **APIs**. Paste `https://jsonplaceholder.typicode.com/posts/1` and press **⌘Enter** to send a public request.
+2. To see an agent make the call, run the [Playground demo](examples/README.md). It starts a local MCP client and an isolated copy of Hitr. No AI subscription required.
+3. Choose **Approval required** for **Playground** and grant five minutes of access. Allow the GET, then review the POST and choose **Allow once** or **Deny**.
 
-Open APIs and paste a URL or cURL command into the address field. Send immediately; a public request needs no environment or credential password. Start with an untitled draft and save it when useful. Saved requests autosave after editing, while Send always uses the current editor values.
+## Decide when an agent can send
 
-- HTTP methods, query parameters, headers, JSON/text bodies, and authentication
-- cURL and OpenAPI import, with explicit errors for unsupported cURL options
-- Local YAML collections that remain editable in other tools
-- Preservation of examples, unknown fields, and unrelated formatting/comments
-- Detection of files changed outside Hitr before saving
-- Bearer, API key, and Basic authentication; supported literal credentials are stored in the encrypted vault when saved
-- Last 20 responses per saved request, with environment, destination, and time
-- Cancel requests, 30-second request timeout, and bounded text/binary response previews
-- Copy an equivalent cURL command, redacted by default, or explicitly include credentials
-- Recoverable request/environment deletion and collection/notebook backup export
-- Optional [agent access through MCP](docs/AGENT_ACCESS.md), off by default
+Environments start with no access. Choose one of two modes for each environment you enable.
 
-Choose a collection from its name in the sidebar. Recent folders and **Show in Finder** are available there. The environment selector sits beside the request details; no environment is required for a complete URL.
+| Mode | What happens when an agent calls a saved request |
+| --- | --- |
+| **Approval required** | Review every call, including GET and HEAD. A request expires unanswered after 60 seconds. |
+| **Fully approved** | All methods run without prompts, including writes and deletes. |
 
-## Notes, tasks, and reminders
+Choose an expiry separately. For example, give an agent five minutes of **Fully approved** access for a batch of staging requests, or keep **Approval required** on a sensitive environment until revoked.
 
-The floating icon remains the starting point. Click to write, or drag it wherever you work. Notes autosave and support formatting, multiple notes, checkboxes, task stacks, hiding completed tasks, and reminders on individual lines.
+Open **Agent access (MCP) → Activity** or click the floating badge to review a request. Lock the vault to pause MCP. Revoking access can stop a pending call. It cannot undo a request the server has already received.
 
-When a reminder is due, the whole floating icon glows. Clicking it returns to the relevant note and line. There are no sounds or notification popups. **Hitr must be running** to show the reminder; it does not register system alarms.
+Grants apply to **all local MCP clients** and every saved request in the active collection that can use that environment. Responses may contain sensitive data. [Read about permissions and redaction](docs/AGENT_ACCESS.md) before connecting a private API.
 
-The note menu controls appearance, text size, stay-on-top behavior, the quick tour, and deletion. Undo restores the latest deleted note, including its reminders, and survives relaunch. API changes do not remove or reset notes, tasks, or reminders.
+## Work with APIs
 
-## Keyboard
+- Paste cURL or import OpenAPI. Edit headers, query parameters, authentication and JSON or text bodies.
+- Save requests as local YAML. Hitr preserves examples and comments and checks for changes from other editors.
+- Keep supported credentials in an encrypted vault. Copy cURL with credentials redacted by default.
+- Inspect the last 20 manual responses per saved request. Restore deleted requests and environments or export a backup.
+- Keep notes, tasks and quiet reminders in the floating panel. [See the shortcuts and workflow](docs/QUICKSTART.md).
 
-| Shortcut | Action |
-|---|---|
-| ⌘N | Open the API draft |
-| ⌘K | Find a request |
-| ⌘Enter | Send the current request |
-| ⌘S | Save the current API request immediately |
-| Escape | Close a dialog |
-| ↑ / ↓ on a request row | Move between requests |
-| ⌘⇧L in notes | Toggle a task checkbox |
+## Install
+
+Open the [latest Apple Silicon DMG](https://github.com/thenicekat/hitr/releases/latest) and drag Hitr to Applications. Builds are ad hoc signed and may require macOS approval on first launch. Intel Macs, Linux and Windows have no release builds.
+
+[Privacy and recovery](docs/PRIVACY.md) · [Release notes](CHANGELOG.md) · [Report a problem](https://github.com/thenicekat/hitr/issues/new/choose)
 
 ## Develop
 

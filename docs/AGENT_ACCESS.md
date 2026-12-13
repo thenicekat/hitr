@@ -1,11 +1,32 @@
 # Agent access (MCP)
 
-1. Select **Agent access (MCP)** in the API toolbar and turn on **Enable MCP**. The setting is off by default and is remembered across launches. Previous per-request grant files do not enable this setting.
-2. Under **Allowed environments**, explicitly select the environments MCP may use. None are allowed by default; selections are saved for each environment file.
-3. Select the **Copy configuration** icon and add the copied configuration to your MCP client. Set the server command to the installed Hitr executable and pass `mcp` as its argument.
-4. Keep Hitr open and unlock its vault. Both MCP tools pause when the vault locks or MCP is disabled.
+The activity panel and approvals require Hitr 0.4.0 or later. **v0.3.7 sends all allowed requests immediately**, including temporary writes.
 
-For temporary saved-request access, choose a duration under **Allowed environments** and select **Grant temporarily** beside the environment. Access expires automatically, can be revoked early, and ends when Hitr closes. A permanent checkbox grant takes precedence and remains until unchecked. These permissions apply to all local MCP clients, not a particular agent or organization. An action already sent to a remote server may complete after access is revoked.
+## Connect a local client
+
+1. Select **Agent access (MCP)** in the API toolbar and turn on **Enable MCP**. The setting is off by default and is remembered across launches. Previous per-request grant files do not enable this setting.
+2. Unlock the vault. Under **Environment access**, choose **Set access** beside a test environment. Keep **Approval required** and **In 5 minutes**, then choose **Grant access**. No environments are enabled by default.
+3. Select the **Copy configuration** icon and add the copied configuration to your MCP client. Set the server command to the installed Hitr executable and pass `mcp` as its argument.
+4. Keep Hitr open. Ask your client to use `search_requests` to find a saved request and run it with `send_request`. Both tools pause when the vault locks or MCP is disabled.
+
+## Choose a mode and expiry
+
+- **Approval required** holds every MCP send for review, including GET and HEAD. Searching for saved requests does not require a decision.
+- **Fully approved** sends every method without asking, including writes and deletes. This preserves the behavior of existing permanent grants.
+
+**Expires** controls how long either mode lasts. Choose 5, 10, 30 or 60 minutes, or **Until revoked** to keep the mode across launches. Timed grants end when Hitr quits. **Edit** replaces a grant and starts the selected duration from the time you save. **Revoke** removes access. Changing a grant cancels pending approvals. An operation already sent to a remote server may still complete.
+
+Both modes apply to all local MCP clients. The full JSON and response switches do not change approval requirements. Manual sends are unaffected.
+
+## Review a request
+
+Click the floating badge or choose **Agent access (MCP) → Activity**. Check the method, saved name, environment, initial destination and body preview before choosing **Allow once** or **Deny**. Only the first decision counts. New requests wait behind older ones, each with a separate 60-second deadline.
+
+Denying a request, letting it expire, locking the vault or revoking the grant while it waits prevents the send.
+
+The preview omits headers and query values and hides binary bodies or bodies over 16 KiB. Known secrets and common JSON credential fields are redacted. A preview may still contain sensitive data. If you cannot verify a request, deny it and inspect the saved request in the API editor. HTTP methods alone cannot guarantee that an endpoint has no side effects.
+
+## Tools
 
 | Tool | What it does |
 | --- | --- |

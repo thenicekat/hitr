@@ -1,14 +1,12 @@
 # Your first few minutes with Hitr
 
-Hitr opens as a floating notes icon. Click it to write. Use the checkbox button to make a task, and **Remind** beside a task to choose a time. Hitr must remain running for reminders to glow.
+Click the floating icon and choose **Open APIs** in the welcome screen or **APIs** in the note header. Hitr saves the current note before switching.
 
-To use APIs, choose the API button in your note header. Your note saves and the API workspace opens.
+## See an agent call your API
 
-## Links in notes
+The [Playground demo](../examples/README.md) runs a local MCP client against a public test API with a disposable profile. To use your own client, follow [agent setup](AGENT_ACCESS.md).
 
-Paste a complete HTTP or HTTPS address to insert a link. To link existing text, select it and choose **Add or edit a link** in the formatting toolbar or press **⌘K**. Put the cursor inside a link and use the same control to change its address or remove the link while keeping its text.
-
-**⌘-click** (or Ctrl-click) a link to open it in your default browser. Ordinary clicks let you edit the note. Only HTTP and HTTPS web addresses are supported; file links and other URL schemes are not opened. Links are saved with the note, and do not fetch previews or load websites automatically.
+An amber count on the floating icon means a request needs review. Click it to inspect the destination and body preview. You can also use the activity button in the note header or **Agent access (MCP) → Activity** in the API workspace. **Approval required** asks before every call, including GET and HEAD. **Fully approved** skips review for every method. Either mode can expire on a timer or stay enabled until revoked.
 
 ## Send a request
 
@@ -44,3 +42,25 @@ Select **Notes** to return to notes, tasks, and reminders. They keep their exist
 **History** is available before sending again. Each recorded response includes its original environment and time. Renaming a request changes its display name without breaking history.
 
 Use a request's actions menu to copy cURL, duplicate it as a draft, or move it to deleted files. Copying includes credentials only when you explicitly choose that action. Restore a deleted request or environment from Settings. Deleted notes continue to use the notebook's Undo action.
+
+## Notes, tasks and reminders
+
+Click the floating icon to write, or drag it to move it. Use the checkbox button to make a task and **Remind** beside it to choose a time. Hitr must be running for the reminder glow to appear. A pending approval badge opens activity first. Choose **Notes** to return to due reminders.
+
+## Links in notes
+
+Paste a complete HTTP or HTTPS address to insert a link. To link existing text, select it and choose **Add or edit a link** in the formatting toolbar or press **⌘K**. Put the cursor inside a link and use the same control to change its address or remove the link while keeping its text.
+
+**⌘-click** (or Ctrl-click) a link to open it in your default browser. Ordinary clicks let you edit the note. Only HTTP and HTTPS web addresses are supported; file links and other URL schemes are not opened. Links are saved with the note, and do not fetch previews or load websites automatically.
+
+## Keyboard
+
+| Shortcut | Action |
+|---|---|
+| ⌘N | Open the API draft |
+| ⌘K | Find a request |
+| ⌘Enter | Send the current request |
+| ⌘S | Save the current API request immediately |
+| Escape | Close a dialog |
+| ↑ / ↓ on a request row | Move between requests |
+| ⌘⇧L in notes | Toggle a task checkbox |
