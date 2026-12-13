@@ -1,12 +1,17 @@
 //! Local stdio MCP bridge. The desktop process owns the vault and HTTP client.
 
+mod activity;
+mod grants;
+use crate::model::McpMode;
 use crate::{mcp_inputs, model, vault::VaultState, AppState};
+use activity::{Activity, Phase, REVIEW_TIME};
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{CallToolResult, ContentBlock};
+use rmcp::service::{RequestContext, RoleServer};
 use rmcp::{schemars, tool, tool_router, ServiceExt};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::fs::{File, OpenOptions};
 use std::io;
 use std::os::unix::fs::{DirBuilderExt, FileTypeExt, OpenOptionsExt, PermissionsExt};
@@ -33,8 +38,8 @@ pub(super) struct Access {
     enabled: Mutex<bool>,
     full_response: Mutex<bool>,
     json_body_collections: Mutex<BTreeSet<String>>,
-    allowed_envs: Mutex<Result<Vec<String>, String>>,
-    temporary_envs: Mutex<BTreeMap<String, Instant>>,
+    grants: Mutex<Result<grants::Grants, String>>,
+    pub(crate) activity: Activity,
     revoked: watch::Sender<()>,
 }
 
@@ -44,8 +49,8 @@ impl Access {
             enabled: Mutex::new(enabled),
             full_response: Mutex::new(false),
             json_body_collections: Mutex::new(BTreeSet::new()),
-            allowed_envs: Mutex::new(Ok(Vec::new())),
-            temporary_envs: Mutex::new(BTreeMap::new()),
+            grants: Mutex::new(Ok(grants::Grants::new())),
+            activity: Activity::default(),
             revoked: watch::channel(()).0,
         }
     }
@@ -57,15 +62,9 @@ impl Access {
         if let Ok(preferences) = crate::workspace::read() {
             *access.json_body_collections.lock().unwrap() = preferences.mcp_json_body_collections;
         }
-        *access.allowed_envs.lock().unwrap() = (|| -> io::Result<Vec<String>> {
-            let path = allowed_envs_path()?;
-            match std::fs::read(path) {
-                Ok(data) => serde_json::from_slice(&data).map_err(io::Error::other),
-                Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
-                Err(e) => Err(e),
-            }
-        })()
-        .map_err(|e| e.to_string());
+        *access.grants.lock().unwrap() = allowed_envs_path()
+            .map_err(|e| e.to_string())
+            .and_then(|file| grants::load(&file));
         access
     }
 
@@ -118,94 +117,6 @@ impl Access {
         }
         *current = enabled;
         // Cancel in-flight requests so a response cannot use the previous policy.
-        self.revoke();
-        Ok(())
-    }
-
-    pub(super) fn allowed_envs(&self) -> Result<Vec<String>, String> {
-        let mut names = self.allowed_envs.lock().unwrap().clone()?;
-        for (name, deadline) in self.temporary_envs.lock().unwrap().iter() {
-            if *deadline > Instant::now() && !names.contains(name) {
-                names.push(name.clone());
-            }
-        }
-        Ok(names)
-    }
-
-    pub(super) fn permanent_envs(&self) -> Result<Vec<String>, String> {
-        self.allowed_envs.lock().unwrap().clone()
-    }
-
-    pub(super) fn temporary_envs(&self) -> BTreeMap<String, u64> {
-        let now = Instant::now();
-        self.temporary_envs
-            .lock()
-            .unwrap()
-            .iter()
-            .filter_map(|(name, deadline)| {
-                deadline
-                    .checked_duration_since(now)
-                    .filter(|remaining| !remaining.is_zero())
-                    .map(|remaining| (name.clone(), remaining.as_secs().saturating_add(1)))
-            })
-            .collect()
-    }
-
-    pub(super) fn grant_temporary(self: &Arc<Self>, name: String, minutes: u64) -> io::Result<()> {
-        if name.is_empty() || !(1..=1440).contains(&minutes) {
-            return Err(io::Error::other(
-                "Choose an environment and a duration between 1 and 1440 minutes.",
-            ));
-        }
-        // Do not allow a temporary grant to conceal an existing permanent grant.
-        if self
-            .permanent_envs()
-            .map_err(io::Error::other)?
-            .contains(&name)
-        {
-            return Err(io::Error::other(
-                "Remove permanent access before granting temporary access.",
-            ));
-        }
-        let deadline = Instant::now() + Duration::from_secs(minutes * 60);
-        self.temporary_envs
-            .lock()
-            .unwrap()
-            .insert(name.clone(), deadline);
-        self.revoke();
-        let access = Arc::clone(self);
-        tauri::async_runtime::spawn(async move {
-            tokio::time::sleep_until(tokio::time::Instant::from_std(deadline)).await;
-            let mut grants = access.temporary_envs.lock().unwrap();
-            if grants.get(&name) == Some(&deadline) {
-                grants.remove(&name);
-                access.revoke();
-            }
-        });
-        Ok(())
-    }
-
-    pub(super) fn revoke_temporary(&self, name: &str) {
-        if self.temporary_envs.lock().unwrap().remove(name).is_some() {
-            self.revoke();
-        }
-    }
-
-    pub(super) fn set_allowed_envs(&self, names: Vec<String>) -> io::Result<()> {
-        let mut current = self.allowed_envs.lock().unwrap();
-        let path = allowed_envs_path()?;
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        let temp = path.with_extension("tmp");
-        let data = serde_json::to_vec(&names).map_err(io::Error::other)?;
-        std::fs::write(&temp, data)?;
-        std::fs::rename(temp, path)?;
-        self.temporary_envs
-            .lock()
-            .unwrap()
-            .retain(|name, _| !names.contains(name));
-        *current = Ok(names);
         self.revoke();
         Ok(())
     }
@@ -293,10 +204,18 @@ impl Broker {
     }
 
     #[tool(
-        description = "Send a saved request with a chosen environment and optional inputs from its input_schema. Requires an unlocked vault and may change remote data."
+        description = "Send a saved request with a chosen environment and optional inputs from its input_schema. Requires an unlocked vault and may change remote data. In Approval required mode, the user must approve each request in Hitr within 60 seconds, including GET and HEAD."
     )]
-    async fn send_request(&self, Parameters(input): Parameters<SendRequest>) -> CallToolResult {
-        tool_result(self.send(input).await)
+    async fn send_request(
+        &self,
+        Parameters(input): Parameters<SendRequest>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        tool_result(tokio::select! {
+            biased;
+            _ = context.ct.cancelled() => Err("MCP request cancelled."),
+            result = self.send(input) => result,
+        })
     }
 }
 
@@ -357,7 +276,7 @@ impl Broker {
         let environments: Vec<_> = collection
             .envs
             .iter()
-            .filter(|env| !env.path.is_empty() && allowed.contains(&env.path))
+            .filter(|env| !env.path.is_empty() && allowed.contains_key(&env.path))
             .map(|env| &env.name)
             .collect();
         Ok(json!({
@@ -371,7 +290,7 @@ impl Broker {
     fn selection(
         &self,
         input: &SendRequest,
-    ) -> Result<(model::Request, model::Env, bool), &'static str> {
+    ) -> Result<(model::Request, model::Env, bool, McpMode), &'static str> {
         let allowed = self
             .access
             .allowed_envs()
@@ -389,17 +308,22 @@ impl Broker {
                 .next()
                 .filter(|_| matches.next().is_none())
                 .ok_or("Environment is unknown or ambiguous. Use search_requests.")?;
-            if env.path.is_empty() || !allowed.contains(&env.path) {
+            if env.path.is_empty() {
                 return Err("Environment is unavailable.");
             }
             env.clone()
         } else {
             return Err("Choose an allowed environment.");
         };
+        let mode = allowed
+            .get(&env.path)
+            .ok_or("Environment is unavailable.")?
+            .mode;
         Ok((
             req.clone(),
             env,
             self.access.allows_json_body(&collection.root),
+            mode,
         ))
     }
 
@@ -410,13 +334,18 @@ impl Broker {
             .requests
             .try_acquire()
             .map_err(|_| "Hitr is busy. Retry shortly.")?;
-        let (req, env, allow_json_body) = self.selection(&input)?;
+        let (req, env, allow_json_body, mode) = self.selection(&input)?;
         let vault = {
             let cache = self.vault.cache.lock().unwrap();
             if self.vault.password.lock().unwrap().is_none() {
                 return Err(LOCKED);
             }
             cache.clone()
+        };
+        let name = if req.info.name.is_empty() {
+            req.id.clone()
+        } else {
+            req.info.name.clone()
         };
         let request = mcp_inputs::prepare(
             &self.client,
@@ -428,6 +357,36 @@ impl Broker {
         )?;
         let secrets = response_secrets(&request, vault.as_ref());
         let full_response = self.access.full_response();
+        let (mut call, decision) = self
+            .access
+            .activity
+            .start(&request, &name, &env.name, mode, &secrets);
+        if let Some(decision) = decision {
+            tokio::select! {
+                biased;
+                _ = revoked.changed() => return Err("MCP access changed during approval."),
+                _ = tokio::time::sleep(REVIEW_TIME) => {
+                    call.update(Phase::Expired, None);
+                    return Err("Approval timed out. No request was sent.");
+                }
+                approved = decision => {
+                    if !matches!(approved, Ok(true)) {
+                        call.update(Phase::Denied, None);
+                        return Err("Request denied in Hitr. No request was sent.");
+                    }
+                }
+            }
+            // The monotonic deadline can pass before the expiry task runs.
+            self.check_access()?;
+            if !self
+                .access
+                .allowed_envs()
+                .is_ok_and(|envs| envs.get(&env.path).is_some_and(|grant| grant.mode == mode))
+            {
+                return Err("Environment is unavailable.");
+            }
+            call.update(Phase::Sending, None);
+        }
         let send = async {
             let start = Instant::now();
             let response = self
@@ -441,9 +400,11 @@ impl Broker {
                 Ok(body) => (Some(body), None),
                 Err(reason) => (None, Some(reason)),
             };
+            let latency = start.elapsed().as_millis() as u64;
+            call.update(Phase::Complete, Some((status, latency)));
             Ok(json!({
                 "status": status,
-                "latency_ms": start.elapsed().as_millis() as u64,
+                "latency_ms": latency,
                 "body": body,
                 "body_omitted": body.is_none(),
                 "body_omitted_reason": omission_reason,
@@ -452,7 +413,12 @@ impl Broker {
         tokio::select! {
             biased;
             _ = revoked.changed() => Err("MCP access changed while sending the request."),
-            result = send => result,
+            result = send => {
+                if result.is_err() {
+                    call.update(Phase::Failed, None);
+                }
+                result
+            },
         }
     }
 }
@@ -921,7 +887,8 @@ mod tests {
 
     #[tokio::test]
     async fn mcp_sends_nested_json_for_multiple_requests_in_one_enabled_collection() {
-        let (base, certificate, server) = https_server(|_| vec![ok_response(), ok_response()]);
+        let (base, certificate, server) =
+            https_server(|_| vec![ok_response(), ok_response(), ok_response()]);
         let mut broker = fixture();
         broker.client = http_client_builder()
             .add_root_certificate(certificate)
@@ -991,11 +958,31 @@ mod tests {
             .send(input("widgets/list.yml", "other"))
             .await
             .is_err());
+        // A timer alone does not require approval.
+        *broker.access.grants.lock().unwrap() = Ok(sandbox(McpMode::FullyApproved, true));
+        let result = tokio::time::timeout(
+            Duration::from_secs(3),
+            broker.send(input("widgets/list.yml", "sandbox")),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(result["status"], 200);
+        assert_eq!(broker.access.activity.snapshot()[0]["phase"], "complete");
+        *broker.access.grants.lock().unwrap() = Ok(sandbox(McpMode::ApprovalRequired, false));
         for id in ["widgets/list.yml", "dashboards/create.yml"] {
-            assert_eq!(
-                broker.send(input(id, "sandbox")).await.unwrap()["status"],
-                200
-            );
+            let (result, ()) = tokio::join!(broker.send(input(id, "sandbox")), async {
+                let pending = broker.access.activity.snapshot();
+                assert_eq!(pending[0]["phase"], "pending");
+                assert!(pending[0]["review"].as_str().unwrap().contains("widget-1"));
+                let id = pending[0]["id"].as_u64().unwrap();
+                broker.access.activity.decide(id, true).unwrap();
+                assert!(broker.access.activity.decide(id, true).is_err());
+            });
+            assert_eq!(result.unwrap()["status"], 200);
+            let completed = broker.access.activity.snapshot();
+            assert_eq!(completed[0]["phase"], "complete");
+            assert!(completed[0]["review"].is_null());
         }
         broker.collection.lock().unwrap().as_mut().unwrap().root = "/other".into();
         assert_eq!(advertised(), 0);
@@ -1004,7 +991,7 @@ mod tests {
             .await
             .is_err());
         let requests = server.join().unwrap();
-        for (request, path) in requests.iter().zip(["/widgets", "/dashboards"]) {
+        for (request, path) in requests.iter().zip(["/widgets", "/widgets", "/dashboards"]) {
             let (headers, body) = request.split_once("\r\n\r\n").unwrap();
             assert!(headers.starts_with(&format!("POST {path} ")));
             assert!(headers.contains("authorization: Bearer fixture-token"));
@@ -1086,27 +1073,12 @@ mod tests {
         assert_eq!(server.join().unwrap().len(), 6);
     }
 
-    #[test]
-    fn temporary_environment_access_expires_and_can_be_revoked() {
-        let access = Access::new(true);
-        let name = "/test/environments/sandbox.yml".to_string();
-        access
-            .temporary_envs
-            .lock()
-            .unwrap()
-            .insert(name.clone(), Instant::now() + Duration::from_secs(60));
-        assert!(access.allowed_envs().unwrap().contains(&name));
-        let revoked = access.revoked.subscribe();
-        access.revoke_temporary(&name);
-        assert!(revoked.has_changed().unwrap());
-        assert!(!access.allowed_envs().unwrap().contains(&name));
-        access
-            .temporary_envs
-            .lock()
-            .unwrap()
-            .insert(name.clone(), Instant::now() - Duration::from_secs(1));
-        assert!(!access.allowed_envs().unwrap().contains(&name));
-        assert!(!access.temporary_envs().contains_key(&name));
+    fn sandbox(mode: McpMode, timed: bool) -> grants::Grants {
+        let deadline = timed.then(|| tokio::time::Instant::now() + Duration::from_secs(300));
+        grants::Grants::from([(
+            "/test/environments/sandbox.yml".into(),
+            grants::Grant { mode, deadline },
+        )])
     }
 
     fn fixture() -> Broker {
@@ -1147,7 +1119,7 @@ mod tests {
         *vault.password.lock().unwrap() =
             Some(age::secrecy::SecretString::from("fixture".to_owned()));
         let access = Access::new(true);
-        *access.allowed_envs.lock().unwrap() = Ok(vec!["/test/environments/sandbox.yml".into()]);
+        *access.grants.lock().unwrap() = Ok(sandbox(McpMode::FullyApproved, false));
         Broker {
             access: Arc::new(access),
             vault,
@@ -1160,7 +1132,7 @@ mod tests {
     #[tokio::test]
     async fn mcp_requires_an_explicitly_allowed_environment() {
         let broker = fixture();
-        *broker.access.allowed_envs.lock().unwrap() = Ok(vec![]);
+        *broker.access.grants.lock().unwrap() = Ok(grants::Grants::new());
         let search = || Search {
             query: String::new(),
             offset: 0,
@@ -1173,14 +1145,13 @@ mod tests {
         };
         assert!(broker.send(input(Some("sandbox".into()))).await.is_err());
         assert!(broker.send(input(None)).await.is_err());
-        *broker.access.allowed_envs.lock().unwrap() =
-            Ok(vec!["/test/environments/sandbox.yml".into()]);
+        *broker.access.grants.lock().unwrap() = Ok(sandbox(McpMode::FullyApproved, false));
         assert_eq!(
             broker.search(search()).unwrap()["environments"],
             json!(["sandbox"])
         );
         assert!(broker.selection(&input(Some("sandbox".into()))).is_ok());
-        *broker.access.allowed_envs.lock().unwrap() = Err("bad settings".into());
+        *broker.access.grants.lock().unwrap() = Err("bad settings".into());
         assert!(broker.search(search()).is_err());
         assert!(broker.send(input(Some("sandbox".into()))).await.is_err());
     }
@@ -1278,6 +1249,111 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
+    }
+
+    #[test]
+    fn example_collections_prepare_without_credentials() {
+        let client = http_client_builder().build().unwrap();
+        let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples");
+        for (folder, host, count) in [
+            ("playground", "jsonplaceholder.typicode.com", 2),
+            ("github", "api.github.com", 1),
+            ("httpbin", "httpbin.org", 1),
+        ] {
+            let collection = crate::loader::load_collection(&examples.join(folder)).unwrap();
+            assert!(collection.warnings.is_empty());
+            assert_eq!(collection.envs.len(), 1);
+            assert_eq!(collection.requests.len(), count);
+            for req in collection.requests {
+                let prepared = mcp_inputs::prepare(
+                    &client,
+                    req,
+                    Some(&collection.envs[0]),
+                    None,
+                    Default::default(),
+                    false,
+                )
+                .unwrap();
+                assert_eq!(prepared.url().host_str(), Some(host));
+                assert!(!prepared.headers().contains_key("authorization"));
+            }
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn approval_fails_closed_before_any_network_io() {
+        let broker = fixture();
+        *broker.access.grants.lock().unwrap() = Ok(sandbox(McpMode::ApprovalRequired, true));
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let origin = format!("https://{}", listener.local_addr().unwrap());
+        {
+            let mut collection = broker.collection.lock().unwrap();
+            let c = collection.as_mut().unwrap();
+            c.envs[0].variables[0].value = origin;
+            c.envs[0].variables.truncate(1);
+            c.requests[0].http.method = "delete".into();
+        }
+        let send = || {
+            broker.send(SendRequest {
+                request_id: "widgets/list.yml".into(),
+                environment: Some("sandbox".into()),
+                inputs: Default::default(),
+            })
+        };
+        for outcome in ["denied", "expired", "revoked", "dropped", "elapsed"] {
+            let mut call = Box::pin(send());
+            let mut changes = broker.access.activity.subscribe();
+            tokio::select! {
+                result = &mut call => panic!("no decision yet: {result:?}"),
+                _ = changes.changed() => {}
+            }
+            let activity = &broker.access.activity;
+            let row = &activity.snapshot()[0];
+            assert_eq!(row["phase"], "pending");
+            let id = row["id"].as_u64().unwrap();
+            match outcome {
+                "denied" => activity.decide(id, false).unwrap(),
+                "expired" => tokio::time::advance(REVIEW_TIME).await,
+                "revoked" => {
+                    activity.decide(id, true).unwrap();
+                    broker.access.revoke();
+                }
+                "elapsed" => {
+                    broker
+                        .access
+                        .grants
+                        .lock()
+                        .unwrap()
+                        .as_mut()
+                        .unwrap()
+                        .clear();
+                    activity.decide(id, true).unwrap();
+                }
+                _ => {}
+            }
+            if outcome == "dropped" {
+                drop(call);
+            } else {
+                assert!(call.await.is_err());
+            }
+            assert!(activity.decide(id, true).is_err());
+            let row = &activity.snapshot()[0];
+            assert_eq!(
+                row["phase"],
+                match outcome {
+                    "expired" | "denied" => outcome,
+                    _ => "cancelled",
+                }
+            );
+            assert!(row["review"].is_null());
+        }
+        assert!(
+            tokio::time::timeout(Duration::from_millis(5), listener.accept())
+                .await
+                .is_err()
+        );
     }
 
     #[tokio::test]

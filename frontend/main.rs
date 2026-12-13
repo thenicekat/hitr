@@ -5,6 +5,7 @@
 //! - `api`   — thin wrappers around Tauri `invoke`, one per backend command
 //! - `types` — JSON DTOs mirroring `backend/src/model.rs` (kept in sync manually)
 
+mod activity;
 mod api;
 mod app;
 mod notes;

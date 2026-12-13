@@ -134,3 +134,10 @@ pub struct Collection {
     #[serde(default)]
     pub warnings: Vec<String>,
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum McpMode {
+    FullyApproved,
+    ApprovalRequired,
+}

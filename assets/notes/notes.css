@@ -120,3 +120,17 @@ footer { display: flex; align-items: center; justify-content: space-between; fle
 .link-popover input { width: 100%; padding: 8px; border: 1px solid var(--border); border-radius: 5px; background: var(--bg); color: var(--fg); font: inherit; }
 .link-popover input:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .link-popover button:disabled { opacity: .45; cursor: default; }
+
+/* Keep the reminder glow visible underneath a pending decision. */
+.bubble, .activity-toggle { position: relative; }
+.bubble[data-active="true"] { border-color: var(--ok); box-shadow: 0 0 0 3px #70bc8980; }
+.bubble:not([data-waiting="0"])::after, .activity-toggle:not([data-waiting="0"])::after {
+  content: attr(data-waiting); position: absolute; top: -4px; right: -4px; display: grid; place-items: center;
+  width: 18px; height: 18px; color: #292929; background: #f4b439; border-radius: 50%; font: 650 11px -apple-system, sans-serif;
+}
+.activity-toggle { display: grid; place-items: center; border: none; border-radius: 5px; background: none; width: 28px; height: 26px; color: var(--fg-dim); }
+.activity-toggle:hover { background: var(--bg3); }
+.activity-toggle:not([data-waiting="0"])::after { width: 14px; height: 14px; font-size: 10px; }
+.activity-title { font-size: 13px; }
+.activity-scroll { flex: 1; overflow: auto; min-height: 0; }
+.activity-scroll ~ footer { border-top: 1px solid var(--border); padding: 10px 14px; }

@@ -4,17 +4,36 @@ use wasm_bindgen_futures::JsFuture;
 
 #[component]
 pub fn McpHelpPanel(
+    calls: Signal<Vec<AgentCall>>,
     on_unlock: EventHandler<()>,
     on_close: EventHandler<()>,
     vault_locked: bool,
     envs: Vec<Env>,
 ) -> Element {
+    let mut show_activity = use_signal(|| crate::activity::pending(&calls.peek()) > 0);
     let mut status = use_signal(|| None::<Result<McpHelp, String>>);
     let mut config_open = use_signal(|| false);
     let mut copy_result = use_signal(|| None::<bool>);
     let mut saving = use_signal(|| false);
     let mut settings_error = use_signal(|| None::<String>);
-    let mut duration = use_signal(|| 10_u64);
+    let mut editing = use_signal(|| None::<String>);
+    let mut mode = use_signal(|| McpMode::ApprovalRequired);
+    let mut minutes = use_signal(|| Some(5_u64));
+    let change_access = use_callback(move |(path, access, expiry)| {
+        if *saving.peek() {
+            return;
+        }
+        saving.set(true);
+        settings_error.set(None);
+        spawn(async move {
+            match api::set_mcp_env_access(path, access, expiry).await {
+                Ok(()) => editing.set(None),
+                Err(message) => settings_error.set(Some(message)),
+            }
+            status.set(Some(api::mcp_help().await));
+            saving.set(false);
+        });
+    });
     let refresh = use_callback(move |()| {
         status.set(None);
         spawn(async move {
@@ -62,7 +81,13 @@ pub fn McpHelpPanel(
                 }
             },
             header { class: "mcp-panel-header",
-                h2 { id: "mcp-help-title", "MCP" }
+                h2 { id: "mcp-help-title", if show_activity() { "Agent activity" } else { "MCP" } }
+                button {
+                    class: "btn small ghost mcp-view", onclick: move |_| show_activity.toggle(),
+                    if show_activity() { "Settings" }
+                    else if crate::activity::pending(&calls.read()) > 0 { "Review requests" }
+                    else { "Activity" }
+                }
                 button {
                     class: "btn icon mcp-close",
                     aria_label: "Close MCP",
@@ -74,7 +99,10 @@ pub fn McpHelpPanel(
                     "×"
                 }
             }
-            div { class: "mcp-access",
+            if show_activity() {
+                crate::activity::Activity { calls }
+            }
+            div { class: "mcp-access", hidden: show_activity(),
                 div { class: "mcp-access-row",
                     div {
                         if enabled.is_some() {
@@ -119,7 +147,7 @@ pub fn McpHelpPanel(
                     p { role: "alert", class: "mcp-error", "{error}" }
                 }
                 if enabled.is_some() {
-                    p { id: "mcp-access-scope", class: "mcp-hint", "While the vault is unlocked, local clients can send saved requests in environments you allow below." }
+                    p { id: "mcp-access-scope", class: "mcp-hint", "While the vault is unlocked, all local MCP clients can use saved requests in allowed environments." }
                     if let Some(help) = help {
                         if let Some(error) = &help.allowed_envs_error {
                             p { role: "alert", class: "mcp-error", "MCP requests are blocked because restrictions could not be loaded: {error}" }
@@ -188,20 +216,7 @@ pub fn McpHelpPanel(
                             button { class: "btn small", onclick: move |_| on_unlock.call(()), "Unlock to view environments…" }
                         } else { fieldset { class: "mcp-environments",
                             disabled: *saving.read() || help.allowed_envs_error.is_some(),
-                            legend { "Allowed environments" }
-                            p { class: "mcp-hint", "Choose permanent access, or grant temporary access to all local MCP clients. Temporary access ends when Hitr closes." }
-                            div { class: "mcp-duration",
-                                label { r#for: "mcp-duration", "Temporary access duration" }
-                                select {
-                                    id: "mcp-duration",
-                                    value: "{duration}",
-                                    onchange: move |event| if let Ok(value) = event.value().parse::<u64>() { duration.set(value); },
-                                    option { value: "5", "5 minutes" }
-                                    option { value: "10", "10 minutes" }
-                                    option { value: "30", "30 minutes" }
-                                    option { value: "60", "1 hour" }
-                                }
-                            }
+                            legend { "Environment access" }
                             if envs.is_empty() {
                                 p { class: "mcp-hint", "Load a collection to choose environments." }
                             }
@@ -209,55 +224,84 @@ pub fn McpHelpPanel(
                                 {
                                     let name = env.name.clone();
                                     let path = env.path.clone();
-                                    let allowed = help.allowed_envs.contains(&path);
-                                    let remaining = help.temporary_envs.get(&path).copied();
-                                    let action_label = if let Some(seconds) = remaining {
-                                        format!("Revoke temporary access for {name}, {seconds} seconds left")
-                                    } else {
-                                        format!("Grant temporary access to {name}")
-                                    };
-                                    let mut names = help.allowed_envs.clone();
-                                    let temporary_path = path.clone();
+                                    let grant = help.allowed_envs.get(&path).copied();
+                                    let open = editing.read().as_ref() == Some(&path);
+                                    let edit_path = path.clone();
+                                    let revoke_path = path.clone();
                                     rsx! {
-                                        div { key: "{path}", class: "mcp-environment-row",
-                                        label { class: "mcp-environment",
-                                            input {
-                                                r#type: "checkbox",
-                                                checked: allowed,
-                                                onchange: move |event| {
-                                                    names.retain(|item| item != &path);
-                                                    if event.checked() { names.push(path.clone()); }
-                                                    let updated = names.clone();
-                                                    saving.set(true);
-                                                    settings_error.set(None);
-                                                    spawn(async move {
-                                                        if let Err(error) = api::set_mcp_allowed_envs(updated).await { settings_error.set(Some(error)); }
-                                                        status.set(Some(api::mcp_help().await));
-                                                        saving.set(false);
-                                                    });
+                                        div { key: "{path}", class: "mcp-env",
+                                            div { class: "mcp-env-heading",
+                                                div {
+                                                    strong { "{name}" }
+                                                    if let Some(grant) = grant {
+                                                        div { class: "mcp-env-summary",
+                                                            "{grant.mode.label()} · "
+                                                            if let Some(left) = grant.seconds_left {
+                                                                "{left / 60}m {left % 60}s left"
+                                                            } else { "Until revoked" }
+                                                        }
+                                                    }
+                                                }
+                                                button {
+                                                    class: "btn small ghost",
+                                                    aria_expanded: open,
+                                                    aria_label: if open { format!("Cancel changes for {name}") } else if grant.is_some() { format!("Edit access for {name}") } else { format!("Set access for {name}") },
+                                                    onclick: move |_| {
+                                                        settings_error.set(None);
+                                                        if open { editing.set(None); return; }
+                                                        mode.set(grant.map_or(McpMode::ApprovalRequired, |g| g.mode));
+                                                        minutes.set(if grant.is_some_and(|g| g.seconds_left.is_none()) { None } else { Some(5) });
+                                                        editing.set(Some(edit_path.clone()));
+                                                    },
+                                                    if open { "Cancel" } else if grant.is_some() { "Edit" } else { "Set access" }
+                                                }
+                                                if grant.is_some() {
+                                                    button {
+                                                        class: "btn small ghost", aria_label: "Revoke access for {name}",
+                                                        onclick: move |_| change_access.call((revoke_path.clone(), None, None)),
+                                                        "Revoke"
+                                                    }
                                                 }
                                             }
-                                            "{name}"
-                                        }
-                                        if !allowed {
-                                            button {
-                                                class: "btn small ghost mcp-temporary-action",
-                                                r#type: "button",
-                                                aria_label: "{action_label}",
-                                                onclick: move |_| {
-                                                    let name = temporary_path.clone();
-                                                    let minutes = if remaining.is_some() { 0 } else { *duration.read() };
-                                                    saving.set(true);
-                                                    settings_error.set(None);
-                                                    spawn(async move {
-                                                        if let Err(error) = api::set_mcp_temporary_env(name, minutes).await { settings_error.set(Some(error)); }
-                                                        status.set(Some(api::mcp_help().await));
-                                                        saving.set(false);
-                                                    });
-                                                },
-                                                if let Some(seconds) = remaining { "Revoke temporary access ({seconds}s left)" } else { "Grant temporarily" }
+                                            if open {
+                                                div { class: "mcp-modes", role: "group", aria_label: "Approval mode for {name}",
+                                                    for option in [McpMode::ApprovalRequired, McpMode::FullyApproved] {
+                                                        button {
+                                                            r#type: "button", aria_pressed: mode() == option,
+                                                            onclick: move |_| mode.set(option),
+                                                            "{option.label()}"
+                                                        }
+                                                    }
+                                                }
+                                                p { class: "mcp-hint",
+                                                    if mode() == McpMode::ApprovalRequired {
+                                                        "Review every request, including GET and HEAD. Unanswered requests expire after 60 seconds."
+                                                    } else {
+                                                        "All saved requests run without asking, including writes and deletes."
+                                                    }
+                                                }
+                                                div { class: "mcp-expiry",
+                                                    label { r#for: "mcp-expiry", "Expires" }
+                                                    select {
+                                                        id: "mcp-expiry",
+                                                        value: minutes().map_or_else(|| "never".to_owned(), |n| n.to_string()),
+                                                        onchange: move |event| match event.value().as_str() {
+                                                            "never" => minutes.set(None),
+                                                            value => if let Ok(n) = value.parse() { minutes.set(Some(n)); },
+                                                        },
+                                                        option { value: "5", "In 5 minutes" }
+                                                        option { value: "10", "In 10 minutes" }
+                                                        option { value: "30", "In 30 minutes" }
+                                                        option { value: "60", "In 1 hour" }
+                                                        option { value: "never", "Until revoked" }
+                                                    }
+                                                    button {
+                                                        class: "btn small primary",
+                                                        onclick: move |_| change_access.call((path.clone(), Some(mode()), minutes())),
+                                                        if grant.is_some() { "Save" } else { "Grant access" }
+                                                    }
+                                                }
                                             }
-                                        }
                                         }
                                     }
                                 }
@@ -269,7 +313,7 @@ pub fn McpHelpPanel(
                 }
             }
             if let Some(config) = help.and_then(|help| help.client_config.as_ref()) {
-                section { class: "mcp-setup",
+                section { class: "mcp-setup", hidden: show_activity(),
                     div { class: "mcp-config",
                         div { class: "mcp-config-bar",
                             button {
@@ -322,6 +366,15 @@ pub fn McpHelpPanel(
                     p { class: "mcp-hint", "Paste into your MCP client’s settings, then restart the client." }
                 }
             }
+        }
+    }
+}
+
+impl McpMode {
+    fn label(self) -> &'static str {
+        match self {
+            Self::FullyApproved => "Fully approved",
+            Self::ApprovalRequired => "Approval required",
         }
     }
 }

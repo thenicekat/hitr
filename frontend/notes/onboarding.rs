@@ -8,6 +8,7 @@ pub fn Onboarding(
     busy: bool,
     error: Option<String>,
     on_finish: EventHandler<()>,
+    on_apis: EventHandler<()>,
     on_collapse: EventHandler<()>,
 ) -> Element {
     let mut checked = use_signal(|| false);
@@ -42,6 +43,7 @@ pub fn Onboarding(
             header { class: "onboarding-header", "data-tauri-drag-region": "",
                 span { class: "note-icon", aria_hidden: "true" }
                 span { "Welcome to Hitr" }
+                button { class: "onboarding-preview-button", disabled: busy, onclick: move |_| on_apis.call(()), "Open APIs" }
                 button {
                     class: "close",
                     title: "Collapse to the floating icon",

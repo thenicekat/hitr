@@ -185,9 +185,7 @@ pub struct McpHelp {
     pub enabled: bool,
     pub client_config: Option<String>,
     #[serde(default)]
-    pub allowed_envs: Vec<String>,
-    #[serde(default)]
-    pub temporary_envs: std::collections::BTreeMap<String, u64>,
+    pub allowed_envs: std::collections::BTreeMap<String, McpGrant>,
     #[serde(default)]
     pub allowed_envs_error: Option<String>,
 }
@@ -245,4 +243,30 @@ pub struct NotesBook {
 
 fn already_onboarded() -> bool {
     true
+}
+
+#[derive(Clone, PartialEq, Deserialize)]
+pub struct AgentCall {
+    pub id: u64,
+    pub method: String,
+    pub name: String,
+    pub environment: String,
+    pub started: u64,
+    pub phase: String,
+    pub status: Option<u16>,
+    pub latency: Option<u64>,
+    pub review: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum McpMode {
+    FullyApproved,
+    ApprovalRequired,
+}
+
+#[derive(Clone, Copy, PartialEq, Deserialize)]
+pub struct McpGrant {
+    pub mode: McpMode,
+    pub seconds_left: Option<u64>,
 }

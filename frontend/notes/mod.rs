@@ -40,6 +40,9 @@ async fn inspect_notes(notes: &[crate::types::SavedNote]) -> Result<Vec<NoteOutl
 
 #[component]
 pub fn Notes() -> Element {
+    let calls = crate::activity::use_activity();
+    let waiting = crate::activity::pending(&calls.read());
+    let mut activity_open = use_signal(|| false);
     let mut outlines = use_signal(Vec::<NoteOutline>::new);
     let mut reveal_line = use_signal(|| None::<String>);
     let mut now = use_signal(|| js_sys::Date::now() as u64);
@@ -167,6 +170,7 @@ pub fn Notes() -> Element {
                 }
                 api::resize_notes(false).await?;
                 expanded.set(false);
+                activity_open.set(false);
                 settings.set(false);
                 Ok::<(), String>(())
             }
@@ -340,14 +344,18 @@ pub fn Notes() -> Element {
     rsx! {
         link { rel: "stylesheet", href: THEME }
         link { rel: "stylesheet", href: CSS }
+        link { rel: "stylesheet", href: crate::activity::CSS }
         if !expanded() {
             div { class: "bubble-wrap",
                 button {
                     class: if due_count > 0 { "bubble is-due" } else { "bubble" },
-                    title: if due_count > 0 { format!("{due_count} reminder(s) due — click to return to the note") } else { "Click to open notes, drag to move".into() },
-                    aria_label: if due_count > 0 { format!("Open notes, {due_count} reminders due") } else { "Open notes".into() },
+                    "data-waiting": waiting,
+                    "data-active": calls.read().iter().any(|c| c.phase == "sending"),
+                    title: if waiting > 0 { format!("Review {waiting} pending MCP request(s)") } else if due_count > 0 { format!("{due_count} reminder(s) due — click to return to the note") } else { "Click to open notes, drag to move".into() },
+                    aria_label: if waiting > 0 { format!("Review {waiting} pending MCP request(s)") } else if due_count > 0 { format!("Open notes, {due_count} reminders due") } else { "Open notes".into() },
                     onclick: move |_| {
-                        if let Some((note_id, line)) = first_due.clone() {
+                        activity_open.set(waiting > 0);
+                        if waiting == 0 && let Some((note_id, line)) = first_due.clone() {
                             reveal_line.set(Some(line.id));
                             change_note.call(NoteAction::Select(note_id));
                         }
@@ -363,12 +371,30 @@ pub fn Notes() -> Element {
             }
         } else {
             section { class: "pad",
-                if onboarding_open() && ready() {
+                if activity_open() {
+                    header { class: "pad-header", "data-tauri-drag-region": "",
+                        button { class: "open-apis", onclick: move |_| activity_open.set(false), "‹ Notes" }
+                        strong { class: "activity-title", "Agent activity" }
+                        button { class: "close", aria_label: "Collapse activity", disabled: busy(), onclick: move |_| leave_note.call(false), "×" }
+                    }
+                    div { class: "activity-scroll", crate::activity::Activity { calls } }
+                    if let Some(message) = window_error() { div { class: "workspace-error", role: "alert", "{message}" } }
+                    footer {
+                        button { class: "open-apis", disabled: busy(), onclick: move |_| leave_note.call(true), "Open APIs" }
+                        button { class: "agent-pause", disabled: busy(), onclick: move |_| {
+                            spawn(async move {
+                                if let Err(e) = api::vault_lock().await { window_error.set(Some(e)); }
+                                else { window_error.set(None); activity_open.set(false); }
+                            });
+                        }, "Lock vault & pause MCP" }
+                    }
+                } else if onboarding_open() && ready() {
                     Onboarding {
                         step: onboarding_step,
                         busy: busy(),
                         error: window_error(),
                         on_finish: move |_| finish_tour.call(()),
+                        on_apis: move |_| leave_note.call(true),
                         on_collapse: move |_| leave_note.call(false),
                     }
                 } else {
@@ -418,6 +444,16 @@ pub fn Notes() -> Element {
                                 path { d: "m8 7-5 5 5 5m8-10 5 5-5 5m-3-14-2 18" }
                             }
                             span { "APIs" }
+                        }
+                        button {
+                            class: "activity-toggle",
+                            title: "Agent activity",
+                            aria_label: format!("Agent activity, {waiting} waiting"),
+                            "data-waiting": waiting,
+                            onclick: move |_| { settings.set(false); activity_open.set(true); },
+                            svg { width: "16", height: "16", view_box: "0 0 24 24", stroke: "currentColor", fill: "none", stroke_width: "1.8", stroke_linejoin: "round",
+                                path { d: "M1 12h5l4-9 4 18 4-9h5" }
+                            }
                         }
                         button {
                             class: "settings-button",

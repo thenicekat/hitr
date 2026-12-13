@@ -129,21 +129,26 @@ pub async fn set_mcp_allow_json_body(root: &str, enabled: bool) -> Result<(), St
     call_unit("set_mcp_allow_json_body", Args { root, enabled }).await
 }
 
-pub async fn set_mcp_allowed_envs(names: Vec<String>) -> Result<(), String> {
+pub async fn set_mcp_env_access(
+    path: String,
+    mode: Option<McpMode>,
+    minutes: Option<u64>,
+) -> Result<(), String> {
     #[derive(Serialize)]
     struct Args {
-        names: Vec<String>,
+        path: String,
+        mode: Option<McpMode>,
+        minutes: Option<u64>,
     }
-    call_unit("set_mcp_allowed_envs", Args { names }).await
-}
-
-pub async fn set_mcp_temporary_env(name: String, minutes: u64) -> Result<(), String> {
-    #[derive(Serialize)]
-    struct Args {
-        name: String,
-        minutes: u64,
-    }
-    call_unit("set_mcp_temporary_env", Args { name, minutes }).await
+    call_unit(
+        "set_mcp_env_access",
+        Args {
+            path,
+            mode,
+            minutes,
+        },
+    )
+    .await
 }
 
 pub async fn vault_unlock(password: &str) -> Result<(), String> {
@@ -439,4 +444,17 @@ pub async fn export_backup() -> Result<Option<String>, String> {
 }
 pub async fn reveal_collection() -> Result<(), String> {
     call_unit("reveal_collection", Empty {}).await
+}
+
+pub async fn mcp_activity() -> Result<Vec<AgentCall>, String> {
+    call("mcp_activity", Empty {}).await
+}
+
+pub async fn decide_mcp_request(id: u64, allow: bool) -> Result<(), String> {
+    #[derive(Serialize)]
+    struct Args {
+        id: u64,
+        allow: bool,
+    }
+    call_unit("decide_mcp_request", Args { id, allow }).await
 }

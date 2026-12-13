@@ -206,6 +206,8 @@ pub fn App() -> Element {
     let mut unlocking = use_signal(|| false);
     let mut settings = use_signal(|| false);
     let mut collection_menu = use_signal(|| false);
+    let calls = crate::activity::use_activity();
+    let waiting = crate::activity::pending(&calls.read());
     let mut mcp_help_open = use_signal(|| false);
 
     let load_all =
@@ -584,6 +586,7 @@ pub fn App() -> Element {
         link { rel: "stylesheet", href: THEME }
         link { rel: "stylesheet", href: CSS }
         link { rel: "stylesheet", href: WORKSPACE_CSS }
+        link { rel: "stylesheet", href: crate::activity::CSS }
         div { class: "app consumer-app",
             header { class: "topbar",
                 span { class: "brand", "hitr" }
@@ -641,7 +644,9 @@ pub fn App() -> Element {
                     }
                 }
                 button {
-                    class: "btn ghost topbar-icon", title: "Agent access (MCP)", aria_label: "Agent access (MCP)", aria_expanded: mcp_help_open(),
+                    class: "btn ghost topbar-icon agent-toggle", "data-waiting": waiting,
+                    title: if waiting > 0 { format!("Review {waiting} pending MCP request(s)") } else { "Agent access (MCP)".into() },
+                    aria_label: if waiting > 0 { format!("Agent access (MCP), {waiting} waiting") } else { "Agent access (MCP)".into() }, aria_expanded: mcp_help_open(),
                     onclick: move |_| mcp_help_open.set(true),
                     svg { view_box: "0 0 24 24", fill: "none", stroke: "currentColor", stroke_width: "1.8", stroke_linecap: "round", stroke_linejoin: "round", "aria-hidden": "true",
                         path { d: "M7 14 15 6a3 3 0 0 1 4 4l-8 8a3 3 0 0 1-4-4Zm3 3 2 2a2 2 0 0 0 3 0l3-3" }
@@ -789,7 +794,7 @@ pub fn App() -> Element {
                     },
                 }
             }
-            if mcp_help_open() && !unlocking() { McpHelpPanel { on_unlock: move |_| unlocking.set(true), vault_locked: vault_locked(), envs: collection.read().envs.clone(), on_close: move |_| mcp_help_open.set(false) } }
+            if mcp_help_open() && !unlocking() { McpHelpPanel { calls, on_unlock: move |_| unlocking.set(true), vault_locked: vault_locked(), envs: collection.read().envs.clone(), on_close: move |_| mcp_help_open.set(false) } }
             if let Some(message) = toast() { div { class: "toast", role: "status", "{message}" button { class: "btn ghost", onclick: move |_| toast.set(None), "×" } } }
         }
     }

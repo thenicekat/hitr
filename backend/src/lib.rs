@@ -127,6 +127,35 @@ fn vault_status(state: State<AppState>) -> serde_json::Value {
 }
 
 #[tauri::command]
+fn mcp_activity(state: State<'_, AppState>) -> serde_json::Value {
+    #[cfg(unix)]
+    {
+        state.mcp_access.activity.snapshot()
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = state;
+        serde_json::json!([])
+    }
+}
+
+#[tauri::command]
+fn decide_mcp_request(state: State<'_, AppState>, id: u64, allow: bool) -> Result<(), String> {
+    #[cfg(unix)]
+    {
+        if allow {
+            require_password(&state)?;
+        }
+        state.mcp_access.activity.decide(id, allow)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (state, id, allow);
+        Err("MCP is unavailable on this platform.".into())
+    }
+}
+
+#[tauri::command]
 fn mcp_help(state: State<'_, AppState>) -> serde_json::Value {
     #[cfg(unix)]
     {
@@ -148,15 +177,15 @@ fn mcp_help(state: State<'_, AppState>) -> serde_json::Value {
             .expect("Hitr MCP client configuration is serializable")
         });
         let collection_root = get_root(state.clone());
+        let grants = state.mcp_access.allowed_envs();
         serde_json::json!({
             "status": status,
             "enabled": enabled,
             "full_response": state.mcp_access.full_response(),
             "allow_json_body": state.mcp_access.allows_json_body(&collection_root),
             "collection_root": collection_root,
-            "allowed_envs": state.mcp_access.permanent_envs().unwrap_or_default(),
-            "temporary_envs": state.mcp_access.temporary_envs(),
-            "allowed_envs_error": state.mcp_access.allowed_envs().err(),
+            "allowed_envs": grants.as_ref().ok().cloned().unwrap_or_default(),
+            "allowed_envs_error": grants.err(),
             "client_config": client_config
         })
     }
@@ -205,41 +234,29 @@ fn set_mcp_allow_json_body(
 }
 
 #[tauri::command]
-fn set_mcp_temporary_env(
+fn set_mcp_env_access(
     state: State<'_, AppState>,
-    name: String,
-    minutes: u64,
+    path: String,
+    mode: Option<McpMode>,
+    minutes: Option<u64>,
 ) -> Result<(), String> {
     #[cfg(unix)]
     {
-        if minutes == 0 {
-            state.mcp_access.revoke_temporary(&name);
-            return Ok(());
+        if mode.is_some() {
+            require_password(&state)?;
+            let active = state.collection.lock().unwrap();
+            if !active
+                .as_ref()
+                .is_some_and(|collection| collection.envs.iter().any(|env| env.path == path))
+            {
+                return Err("Environment unavailable. Reload the collection.".into());
+            }
         }
-        state
-            .mcp_access
-            .grant_temporary(name, minutes)
-            .map_err(|e| e.to_string())
+        state.mcp_access.set_env_access(path, mode, minutes)
     }
     #[cfg(not(unix))]
     {
-        let _ = (state, name, minutes);
-        Err("MCP is unavailable on this platform.".into())
-    }
-}
-
-#[tauri::command]
-fn set_mcp_allowed_envs(state: State<'_, AppState>, names: Vec<String>) -> Result<(), String> {
-    #[cfg(unix)]
-    {
-        state
-            .mcp_access
-            .set_allowed_envs(names)
-            .map_err(|e| format!("Could not save MCP restrictions: {e}"))
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = (state, names);
+        let _ = (state, path, mode, minutes);
         Err("MCP is unavailable on this platform.".into())
     }
 }
@@ -292,12 +309,13 @@ async fn vault_unlock(state: State<'_, AppState>, password: String) -> Result<()
 }
 
 #[tauri::command]
-fn vault_lock(state: State<AppState>) {
+fn vault_lock(app: AppHandle, state: State<AppState>) {
     let mut cache = state.vault.cache.lock().unwrap();
     *state.vault.password.lock().unwrap() = None;
     *cache = None;
     #[cfg(unix)]
     state.mcp_access.revoke();
+    let _ = app.emit("vault-locked", ());
 }
 
 #[tauri::command]
@@ -1223,6 +1241,16 @@ pub fn run() {
                 mcp_access: Arc::new(mcp::Access::load()),
             });
             #[cfg(unix)]
+            {
+                let mut changes = app.state::<AppState>().mcp_access.activity.subscribe();
+                let handle = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    while changes.changed().await.is_ok() {
+                        let _ = handle.emit("mcp-activity-changed", ());
+                    }
+                });
+            }
+            #[cfg(unix)]
             if app.state::<AppState>().mcp_access.enabled() {
                 mcp::start(app.handle().clone());
             }
@@ -1270,9 +1298,10 @@ pub fn run() {
             load,
             vault_status,
             mcp_help,
+            mcp_activity,
+            decide_mcp_request,
             set_mcp_enabled,
-            set_mcp_allowed_envs,
-            set_mcp_temporary_env,
+            set_mcp_env_access,
             set_mcp_full_response,
             set_mcp_allow_json_body,
             updates::check_update,
