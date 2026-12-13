@@ -1,0 +1,4 @@
+name: Public GitHub
+variables:
+  - name: baseUrl
+    value: https://api.github.com

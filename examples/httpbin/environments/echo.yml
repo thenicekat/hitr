@@ -1,0 +1,4 @@
+name: Echo
+variables:
+  - name: baseUrl
+    value: https://httpbin.org

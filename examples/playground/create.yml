@@ -1,0 +1,11 @@
+info:
+  name: Create a post
+  type: http
+http:
+  method: POST
+  url: '{{baseUrl}}/posts'
+  auth_config:
+    mode: none
+  body:
+    type: json
+    data: '{"title":"Hello from Hitr","userId":1}'

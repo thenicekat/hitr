@@ -1,0 +1,11 @@
+info:
+  name: Echo a message
+  type: http
+http:
+  method: POST
+  url: '{{baseUrl}}/post'
+  auth_config:
+    mode: none
+  body:
+    type: json
+    data: '{"message":"Hello from Hitr"}'

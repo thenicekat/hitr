@@ -1,0 +1,8 @@
+info:
+  name: Read a post
+  type: http
+http:
+  method: GET
+  url: '{{baseUrl}}/posts/1'
+  auth_config:
+    mode: none

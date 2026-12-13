@@ -1,0 +1,11 @@
+info:
+  name: Latest Hitr release
+  type: http
+http:
+  method: GET
+  url: '{{baseUrl}}/repos/thenicekat/hitr/releases/latest'
+  headers:
+    - name: User-Agent
+      value: Hitr-sample
+  auth_config:
+    mode: none
