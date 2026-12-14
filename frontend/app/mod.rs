@@ -660,14 +660,18 @@ pub fn App() -> Element {
                     aria_label: if waiting > 0 { format!("Agent access (MCP), {waiting} waiting") } else { "Agent access (MCP)".into() }, aria_expanded: mcp_help_open(),
                     onclick: move |_| mcp_help_open.set(true),
                     svg { view_box: "0 0 24 24", fill: "none", stroke: "currentColor", stroke_width: "1.8", stroke_linecap: "round", stroke_linejoin: "round", "aria-hidden": "true",
-                        path { d: "M7 14 15 6a3 3 0 0 1 4 4l-8 8a3 3 0 0 1-4-4Zm3 3 2 2a2 2 0 0 0 3 0l3-3" }
-                        path { d: "m5 12 8-8a3 3 0 0 1 4 0" }
+                        rect { x: "4", y: "7", width: "16", height: "12", rx: "3" }
+                        path { d: "M12 7V4m-2 0h4M8 19v2m8-2v2M2 11v4m20-4v4" }
+                        circle { cx: "9", cy: "12", r: ".8", fill: "currentColor", stroke: "none" }
+                        circle { cx: "15", cy: "12", r: ".8", fill: "currentColor", stroke: "none" }
+                        path { d: "M9 16h6" }
                     }
                 }
                 button { class: "btn ghost topbar-icon", title: "Settings", aria_label: "Settings", aria_expanded: settings(), onclick: move |_| settings.toggle(),
                     svg { view_box: "0 0 24 24", fill: "none", stroke: "currentColor", stroke_width: "1.8", stroke_linecap: "round", stroke_linejoin: "round", "aria-hidden": "true",
-                        circle { cx: "12", cy: "12", r: "3" }
-                        path { d: "M19.4 15a1.7 1.7 0 0 0 .34 1.88l.06.06-1.86 1.86-.06-.06A1.7 1.7 0 0 0 15 19.94V20h-2.63v-.06a1.7 1.7 0 0 0-2.91-1.2l-.06.06-1.86-1.86.06-.06A1.7 1.7 0 0 0 6.4 14H6v-2.63h.4a1.7 1.7 0 0 0 1.2-2.91l-.06-.06L9.4 6.54l.06.06a1.7 1.7 0 0 0 2.91-1.2V5H15v.4a1.7 1.7 0 0 0 2.88 1.2l.06-.06 1.86 1.86-.06.06A1.7 1.7 0 0 0 20.94 11H21v3h-.06A1.7 1.7 0 0 0 19.4 15Z" }
+                        path { d: "M4 7h10m4 0h2M4 17h2m4 0h10" }
+                        circle { cx: "16", cy: "7", r: "2" }
+                        circle { cx: "8", cy: "17", r: "2" }
                     }
                 }
             }
