@@ -73,6 +73,17 @@ footer { display: flex; align-items: center; justify-content: space-between; fle
 
 .workspace-error { display: flex; flex: none; align-items: start; gap: 8px; padding: 10px 15px; color: var(--danger); font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; }
 .workspace-error button { margin-left: auto; border: 0; background: transparent; color: inherit; }
+.modal-bg { position: absolute; inset: 0; z-index: 10; display: flex; align-items: center; justify-content: center; padding: 16px; background: #0009; }
+.modal { width: 100%; max-height: 100%; overflow: auto; padding: 20px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg2); font-size: 13px; }
+.modal h3 { margin: 0 0 12px; font-size: 16px; }
+.modal .muted { color: var(--fg-mute); line-height: 1.4; }
+.modal label { display: block; margin: 12px 0 4px; color: var(--fg-dim); }
+.modal input { width: 100%; padding: 7px 8px; border: 1px solid var(--border); border-radius: 4px; background: var(--bg); color: var(--fg); font: inherit; }
+.modal .error { margin-top: 8px; color: var(--danger); }
+.modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+.modal-actions button { padding: 6px 12px; border: 1px solid var(--border); border-radius: 5px; background: var(--bg); color: var(--fg); }
+.modal-actions .primary { background: var(--accent); color: var(--on-accent); }
+.modal-actions button:disabled { opacity: .5; }
 
 /* A due reminder lights the whole floating icon. No flashing or sound. */
 .bubble.is-due { background: #f2d47b; border-color: #e5c365; color: #483a18; box-shadow: 0 0 8px 4px #efcd6c66, inset 0 0 12px #fff3c2; }

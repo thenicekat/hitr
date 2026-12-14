@@ -505,6 +505,17 @@ pub fn App() -> Element {
                 vault_locked.set(true);
             }
         });
+        spawn(async move {
+            let mut events = document::eval(
+                "await window.__TAURI__.event.listen('vault-unlocked',()=>dioxus.send(true));await new Promise(()=>{});",
+            );
+            while events.recv::<bool>().await.is_ok() {
+                vault_locked.set(false);
+                if let Ok(status) = api::vault_status().await {
+                    vault_exists.set(status.exists);
+                }
+            }
+        });
     });
 
     let change_collection = use_callback(move |path: String| {
@@ -801,7 +812,11 @@ pub fn App() -> Element {
 }
 
 #[component]
-fn UnlockModal(exists: bool, on_unlocked: EventHandler<()>, on_close: EventHandler<()>) -> Element {
+pub(crate) fn UnlockModal(
+    exists: bool,
+    on_unlocked: EventHandler<()>,
+    on_close: EventHandler<()>,
+) -> Element {
     let mut password = use_signal(String::new);
     let mut confirm = use_signal(String::new);
     let mut err = use_signal(|| None::<String>);

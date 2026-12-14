@@ -43,6 +43,8 @@ pub fn Notes() -> Element {
     let calls = crate::activity::use_activity();
     let waiting = crate::activity::pending(&calls.read());
     let mut activity_open = use_signal(|| false);
+    let mut vault_status = use_signal(|| None::<(bool, bool)>);
+    let mut unlocking = use_signal(|| false);
     let mut outlines = use_signal(Vec::<NoteOutline>::new);
     let mut reveal_line = use_signal(|| None::<String>);
     let mut now = use_signal(|| js_sys::Date::now() as u64);
@@ -247,6 +249,20 @@ pub fn Notes() -> Element {
     // mounts. Read its real size so there is no one-shot event to miss.
     use_hook(move || {
         spawn(async move {
+            let mut events = document::eval(
+                "await window.__TAURI__.event.listen('vault-locked',()=>dioxus.send(true)); await window.__TAURI__.event.listen('vault-unlocked',()=>dioxus.send(true)); dioxus.send(true); await new Promise(()=>{});",
+            );
+            while events.recv::<bool>().await.is_ok() {
+                match api::vault_status().await {
+                    Ok(status) => vault_status.set(Some((status.unlocked, status.exists))),
+                    Err(error) => {
+                        vault_status.set(None);
+                        window_error.set(Some(error));
+                    }
+                }
+            }
+        });
+        spawn(async move {
             let mut sizes = document::eval(
                 "const report = () => dioxus.send(window.innerWidth > 100); window.addEventListener('resize', report); report(); await new Promise(() => {});",
             );
@@ -381,12 +397,25 @@ pub fn Notes() -> Element {
                     if let Some(message) = window_error() { div { class: "workspace-error", role: "alert", "{message}" } }
                     footer {
                         button { class: "open-apis", disabled: busy(), onclick: move |_| leave_note.call(true), "Open APIs" }
+                        if let Some((true, _)) = vault_status() {
                         button { class: "agent-pause", disabled: busy(), onclick: move |_| {
+                            busy.set(true);
                             spawn(async move {
                                 if let Err(e) = api::vault_lock().await { window_error.set(Some(e)); }
-                                else { window_error.set(None); activity_open.set(false); }
+                                else { window_error.set(None); }
+                                busy.set(false);
                             });
                         }, "Lock vault & pause MCP" }
+                        } else if let Some((false, _)) = vault_status() {
+                            button { class: "agent-pause", disabled: busy(), onclick: move |_| unlocking.set(true), "Unlock vault" }
+                        }
+                    }
+                    if unlocking() {
+                        crate::app::UnlockModal {
+                            exists: vault_status().is_some_and(|(_, exists)| exists),
+                            on_unlocked: move |_| { unlocking.set(false); window_error.set(None); },
+                            on_close: move |_| unlocking.set(false),
+                        }
                     }
                 } else if onboarding_open() && ready() {
                     Onboarding {

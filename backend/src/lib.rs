@@ -286,7 +286,11 @@ fn set_mcp_enabled(
 }
 
 #[tauri::command]
-async fn vault_unlock(state: State<'_, AppState>, password: String) -> Result<(), String> {
+async fn vault_unlock(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    password: String,
+) -> Result<(), String> {
     let secret = SecretString::from(password);
     let password_for_worker = secret.clone();
     let data = tokio::task::spawn_blocking(move || {
@@ -305,6 +309,7 @@ async fn vault_unlock(state: State<'_, AppState>, password: String) -> Result<()
         .vault
         .last_used
         .store(http::now_ms(), std::sync::atomic::Ordering::Relaxed);
+    let _ = app.emit("vault-unlocked", ());
     Ok(())
 }
 
