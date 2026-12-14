@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.4.1 (2026-12-14)
+
+- Darken backgrounds, panels, selections, and borders in the API workspace and floating notes while keeping text and syntax colors unchanged.
+
 ## 0.4.0 (2026-12-14)
 
 - Choose Fully approved or Approval required per environment, with an independent expiry. Approval required asks before every MCP send, including GET and HEAD. Existing permanent grants remain fully approved.
