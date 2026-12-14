@@ -25,10 +25,10 @@
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --bg: #242424;
-  --bg2: #2b2b2b;
-  --bg3: #393939;
-  --border: #444;
+  --bg: #191919;
+  --bg2: #212121;
+  --bg3: #303030;
+  --border: #3b3b3b;
   --fg: #e6e6e2;
   --fg-dim: #b5b5ae;
   --fg-mute: #a0a099;
