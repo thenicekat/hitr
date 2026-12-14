@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.4.2 (2026-12-14)
+
+- Unlock the vault directly from Agent activity and keep its state in sync across windows.
+- Refresh the agent access and settings toolbar icons.
+
 ## 0.4.1 (2026-12-14)
 
 - Darken backgrounds, panels, selections, and borders in the API workspace and floating notes while keeping text and syntax colors unchanged.
