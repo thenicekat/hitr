@@ -65,10 +65,10 @@ pub fn Activity(calls: Signal<Vec<AgentCall>>) -> Element {
                         if waiting > 1 { span { "{waiting} waiting" } }
                     }
                     div { class: "agent-operation",
-                        code { class: "agent-method", "{call.method}" }
+                        code { class: "agent-method","data-method":"{call.method}", "{call.method}" }
                         strong { "{call.name}" }
                     }
-                    div { class: "agent-meta", "{call.environment} · Local MCP client" }
+                    div { class: "agent-meta", strong { "data-production":"{crate::app::is_production(&call.environment)}","{call.environment}" } " · Local MCP client" }
                     pre { tabindex: "0", aria_label: "Destination and body preview", "{call.review.as_deref().unwrap_or_default()}" }
                     div { class: "agent-actions",
                         Countdown { started: call.started }

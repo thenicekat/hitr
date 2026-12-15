@@ -52,5 +52,5 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 tauri-nspanel = "2.1"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSWindow"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSWindow", "NSGlassEffectView", "NSView", "NSResponder", "objc2-core-foundation"] }
 tauri-plugin-updater = "2"

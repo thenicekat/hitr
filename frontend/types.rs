@@ -95,6 +95,7 @@ pub struct Env {
 #[serde(default)]
 pub struct Collection {
     pub root: String,
+    pub default_root: String,
     pub requests: Vec<Request>,
     pub envs: Vec<Env>,
     pub warnings: Vec<String>,
@@ -200,24 +201,9 @@ pub enum McpStatus {
     Unsupported,
 }
 
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct NotesPreferences {
-    pub dark: bool,
-    pub text_size: u8,
-    pub always_on_top: bool,
-    #[serde(default)]
-    pub hide_completed: bool,
-}
-impl Default for NotesPreferences {
-    fn default() -> Self {
-        Self {
-            dark: false,
-            text_size: 15,
-            always_on_top: true,
-            hide_completed: false,
-        }
-    }
-}
+#[path = "../shared/preferences.rs"]
+mod preferences;
+pub use preferences::{NotesPreferences, Tint};
 
 #[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SavedNote {
@@ -269,4 +255,20 @@ pub enum McpMode {
 pub struct McpGrant {
     pub mode: McpMode,
     pub seconds_left: Option<u64>,
+}
+
+impl NotesPreferences {
+    pub fn appearance(&self) -> &'static str {
+        if self.follow_system {
+            "system"
+        } else if self.dark {
+            "dark"
+        } else {
+            "light"
+        }
+    }
+    pub fn set_appearance(&mut self, value: &str) {
+        self.follow_system = value == "system";
+        self.dark = value == "dark";
+    }
 }

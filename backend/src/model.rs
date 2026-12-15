@@ -129,6 +129,8 @@ pub struct Env {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Collection {
     pub root: String,
+    #[serde(default)]
+    pub default_root: String,
     pub requests: Vec<Request>,
     pub envs: Vec<Env>,
     #[serde(default)]

@@ -20,6 +20,7 @@ const OVERSCAN: usize = 8;
 enum LineKind {
     /// Object/array opening bracket. `id` is the node id; `count` is # children.
     Open {
+        key: Option<String>,
         id: usize,
         is_array: bool,
         count: usize,
@@ -82,22 +83,13 @@ fn walk(
                 depth,
                 ancestors: new_ancestors.clone(),
                 kind: LineKind::Open {
+                    key: key_str,
                     id,
                     is_array: false,
                     count: obj.len(),
-                    trailing_comma: false,
+                    trailing_comma: trailing,
                 },
             });
-            // key label for the opening line lives inside Open render via `key_str`
-            // but we render key separately in the row builder — encode it as an
-            // Item-shaped extension? Simpler: prepend key by putting it in the
-            // Kv line via a virtual approach. We instead flatten by rendering
-            // "key: {" on the same line as the open; do that in build_row.
-            // For that we need to stash the key on the Open — extend LineKind:
-            //   ...already handled at row build time via ancestors trail.
-            // Simpler: just push a Kv-style line marking open. Redo:
-            //   pop the just-pushed Open and replace with a proper compound line.
-            let _ = key_str.clone(); // key label handled in build_row via prev line lookup? too complex.
             new_ancestors.push(id);
             let entries: Vec<(&String, &serde_json::Value)> = obj.iter().collect();
             let n = entries.len();
@@ -130,10 +122,11 @@ fn walk(
                 depth,
                 ancestors: new_ancestors.clone(),
                 kind: LineKind::Open {
+                    key: key_str,
                     id,
                     is_array: true,
                     count: arr.len(),
-                    trailing_comma: false,
+                    trailing_comma: trailing,
                 },
             });
             new_ancestors.push(id);
@@ -246,6 +239,9 @@ fn walk(
 /// entire subtrees efficiently by tracking a hide-until-close counter.
 fn line_matches(line: &Line, needle_lower: &str) -> bool {
     match &line.kind {
+        LineKind::Open { key, .. } => key
+            .as_ref()
+            .is_some_and(|k| k.to_lowercase().contains(needle_lower)),
         LineKind::Kv { key, value, .. } => {
             key.as_deref()
                 .map(|k| k.to_lowercase().contains(needle_lower))
@@ -262,36 +258,38 @@ fn compute_visible(
     collapsed: &std::collections::HashSet<usize>,
     query: &str,
 ) -> Vec<usize> {
-    // Search mode: find matching lines, force-expand their ancestor chain, keep
-    // only matches + their Open/Close bracket rows for context.
+    // Retain parent brackets for leaf matches and the complete subtree when
+    // the matching text is a container name. Only the viewport is mounted.
     if !query.is_empty() {
         let needle = query.to_lowercase();
-        let mut keep_ancestors: std::collections::HashSet<usize> = Default::default();
-        let mut matched_indices: Vec<usize> = Vec::new();
+        let mut parents = std::collections::HashSet::new();
+        let mut keep = vec![false; lines.len()];
+        let mut subtree = None;
         for (i, line) in lines.iter().enumerate() {
-            if line_matches(line, &needle) {
-                matched_indices.push(i);
-                for a in &line.ancestors {
-                    keep_ancestors.insert(*a);
+            if let Some(root) = subtree {
+                keep[i] = true;
+                if matches!(line.kind, LineKind::Close { id, .. } if id == root) {
+                    subtree = None;
+                }
+            } else if line_matches(line, &needle) {
+                keep[i] = true;
+                parents.extend(line.ancestors.iter().copied());
+                if let LineKind::Open { id, .. } = line.kind {
+                    subtree = Some(id);
                 }
             }
         }
-        // Include matched lines + Open/Close rows whose id is a kept ancestor
-        // (so structure remains visible around matches).
-        let mut out: Vec<usize> = Vec::with_capacity(matched_indices.len() * 3);
-        for (i, line) in lines.iter().enumerate() {
-            let keep = matched_indices.binary_search(&i).is_ok()
-                || match &line.kind {
-                    LineKind::Open { id, .. } | LineKind::Close { id, .. } => {
-                        keep_ancestors.contains(id)
-                    }
+        return lines
+            .iter()
+            .enumerate()
+            .filter_map(|(i, line)| {
+                let context = match &line.kind {
+                    LineKind::Open { id, .. } | LineKind::Close { id, .. } => parents.contains(id),
                     _ => false,
                 };
-            if keep {
-                out.push(i);
-            }
-        }
-        return out;
+                (keep[i] || context).then_some(i)
+            })
+            .collect();
     }
 
     let mut out = Vec::with_capacity(lines.len());
@@ -345,33 +343,48 @@ fn collapsed_summary(kind: &LineKind) -> String {
 }
 
 #[component]
-pub(super) fn JsonTree(text: String) -> Element {
-    let parsed = serde_json::from_str::<serde_json::Value>(&text);
-    let text_fallback = text.clone();
-    let Ok(root) = parsed else {
-        return rsx! { pre { class: "body-json", "{text_fallback}" } };
-    };
-
-    let flat = use_hook(|| flatten(&root));
-    // Seed: collapse anything below depth 2, plus any array > 20.
-    let initial_collapsed: std::collections::HashSet<usize> = flat
-        .iter()
-        .filter_map(|l| match &l.kind {
-            LineKind::Open {
-                id,
-                count,
-                is_array,
-                ..
-            } if l.depth >= 2 || (*is_array && *count > 20) => Some(*id),
-            _ => None,
-        })
-        .collect();
-    let lines = use_signal(move || flat.clone());
-    let mut collapsed = use_signal(move || initial_collapsed.clone());
+pub(super) fn JsonTree(text: String, mut search_open: Signal<bool>) -> Element {
+    // The parent keys the viewer by response revision. Scrolling, resizing,
+    // and filtering must never reparse or clone the full response.
+    let lines = use_signal(|| {
+        serde_json::from_str::<serde_json::Value>(&text)
+            .map(|root| flatten(&root))
+            .unwrap_or_default()
+    });
+    if lines.read().is_empty() {
+        return rsx! {
+            pre { class: "body-json", "{text}" }
+        };
+    }
+    let mut collapsed = use_signal(|| {
+        lines
+            .peek()
+            .iter()
+            .filter_map(|line| match line.kind {
+                LineKind::Open {
+                    id,
+                    count,
+                    is_array,
+                    ..
+                } if line.depth >= 4 || (line.depth > 0 && is_array && count > 20) => Some(id),
+                _ => None,
+            })
+            .collect::<std::collections::HashSet<_>>()
+    });
     let mut scroll_top = use_signal(|| 0.0f64);
     let mut viewport_h = use_signal(|| 400.0f64);
     let mut query = use_signal(String::new);
 
+    use_effect(move || {
+        if !search_open() {
+            query.set(String::new());
+        }
+    });
+    use_effect(move || {
+        let _ = query.read();
+        scroll_top.set(0.);
+        document::eval("document.querySelector('.json-viewport')?.scrollTo(0,0)");
+    });
     let visible =
         use_memo(move || compute_visible(&lines.read(), &collapsed.read(), &query.read()));
     let match_count = use_memo(move || {
@@ -387,133 +400,187 @@ pub(super) fn JsonTree(text: String) -> Element {
             .count()
     });
 
-    rsx! { div { class: "json-tree-wrap",
-        div { class: "json-search",
-            input {
-                class: "json-search-input",
-                placeholder: "search response…",
-                value: "{query}",
-                oninput: move |e| { query.set(e.value()); scroll_top.set(0.0); },
-                onkeydown: move |e| {
-                    if e.key() == Key::Escape { query.set(String::new()); }
-                },
-            }
-            if !query.read().is_empty() {
-                span { class: "muted small", "{match_count} matches" }
-                button {
-                    class: "btn small ghost",
-                    onclick: move |_| query.set(String::new()),
-                    "clear"
-                }
-            }
-        }
-        div {
-            class: "json-viewport",
-            onmounted: move |m| {
-                spawn(async move {
-                    if let Ok(rect) = m.get_client_rect().await {
-                        viewport_h.set(rect.size.height);
+    rsx! {
+        div { class: "json-tree-wrap",
+            if search_open() {
+                div { class: "json-search",
+                    crate::icons::Icon { symbol: crate::icons::Symbol::Search }
+                    input {
+                        class: "json-search-input",
+                        autofocus: true,
+                        onmounted: move |el| async move {
+                            let _ = el.data().set_focus(true).await;
+                        },
+                        aria_label: "Search response",
+                        placeholder: "Search response…",
+                        value: "{query}",
+                        oninput: move |e| {
+                            query.set(e.value());
+                            scroll_top.set(0.0);
+                        },
+                        onkeydown: move |e| {
+                            if e.key() == Key::Escape {
+                                search_open.set(false);
+                                document::eval("document.getElementById('find-response')?.focus()");
+                            }
+                        },
                     }
-                });
-            },
-            onscroll: move |e| {
-                // Dioxus scroll event carries no delta by default; read from DOM.
-                let _ = e;
-                if let Some(el) = web_sys::window()
-                    .and_then(|w| w.document())
-                    .and_then(|d| d.query_selector(".json-viewport").ok().flatten())
-                {
-                    scroll_top.set(el.scroll_top() as f64);
+                    if !query.read().is_empty() {
+                        span { class: "muted small", role: "status",
+                            if match_count() == 1 {
+                                "1 match"
+                            } else {
+                                "{match_count} matches"
+                            }
+                        }
+                        button {
+                            class: "btn small ghost",
+                            onclick: move |_| query.set(String::new()),
+                            "Clear"
+                        }
+                    }
                 }
-            },
-            {
-                // Snapshot only the window we need — cloning the entire lines
-                // Vec on every scroll tick pegs the CPU on large responses.
-                let vis_r = visible.read();
-                let total_h = vis_r.len() as f64 * ROW_HEIGHT;
-                let start = ((*scroll_top.read() / ROW_HEIGHT) as usize).saturating_sub(OVERSCAN);
-                let visible_count = (*viewport_h.read() / ROW_HEIGHT).ceil() as usize + OVERSCAN * 2;
-                let end = (start + visible_count).min(vis_r.len());
-                let offset_y = start as f64 * ROW_HEIGHT;
-                let window_indices: Vec<usize> = vis_r[start..end].to_vec();
-                drop(vis_r);
-                let lines_r = lines.read();
-                let window: Vec<Line> = window_indices.iter().map(|&i| lines_r[i].clone()).collect();
-                drop(lines_r);
+            }
+            div {
+                class: "json-viewport",
+                tabindex: "0",
+                aria_label: "JSON response",
+                onresize: move |e| {
+                    let Ok(size) = e.get_content_box_size() else { return };
+                    if *viewport_h.peek() != size.height {
+                        viewport_h.set(size.height);
+                    }
+                },
+                onscroll: move |e| {
+                    // Dioxus scroll event carries no delta by default; read from DOM.
+                    let _ = e;
+                    if let Some(el) = web_sys::window()
+                        .and_then(|w| w.document())
+                        .and_then(|d| d.query_selector(".json-viewport").ok().flatten())
+                    {
+                        scroll_top.set(el.scroll_top() as f64);
+                    }
+                },
+                {
+                    // Snapshot only the window we need — cloning the entire lines
+                    // Vec on every scroll tick pegs the CPU on large responses.
+                    let vis_r = visible.read();
+                    let total_h = vis_r.len() as f64 * ROW_HEIGHT;
+                    let start = ((*scroll_top.read() / ROW_HEIGHT) as usize)
+                        .saturating_sub(OVERSCAN)
+                        .min(vis_r.len());
+                    let visible_count = (*viewport_h.read() / ROW_HEIGHT).ceil() as usize
+                        + OVERSCAN * 2;
+                    let end = (start + visible_count).min(vis_r.len());
+                    let offset_y = start as f64 * ROW_HEIGHT;
+                    let window_indices: Vec<usize> = vis_r[start..end].to_vec();
+                    drop(vis_r);
+                    let lines_r = lines.read();
+                    let window: Vec<Line> = window_indices
+                        .iter()
+                        .map(|&i| lines_r[i].clone())
+                        .collect();
+                    drop(lines_r);
+                    rsx! {
+                        div { class: "json-spacer", style: "height: {total_h}px; position: relative;",
+                            div {
+                                class: "json-window",
+                                style: "position: absolute; top: {offset_y}px; left: 0; right: 0;",
+                                for (line, position) in window.iter().zip(window_indices) {
+                                    {
+                                        let line = line.clone();
+                                        let pad = line.depth * 16;
+                                        let comma = |t: bool| if t { "," } else { "" };
+                                        let row = match &line.kind {
+                                            LineKind::Open { key, id, is_array, count: _, trailing_comma } => {
+                                                let searching = !query.read().is_empty();
+                                                let is_col = !searching && collapsed.read().contains(id);
+                                                let node_id = *id;
 
-                rsx! {
-                    div {
-                        class: "json-spacer",
-                        style: "height: {total_h}px; position: relative;",
-                        div {
-                            class: "json-window",
-                            style: "position: absolute; top: {offset_y}px; left: 0; right: 0;",
-                            for line in window.iter() {
-                                {
-                                    let line = line.clone();
-                                    let pad = line.depth * 16;
-                                    let comma = |t: bool| if t { "," } else { "" };
-                                    let row = match &line.kind {
-                                        LineKind::Open { id, is_array, count: _, trailing_comma } => {
-                                            let is_col = collapsed.read().contains(id);
-                                            let node_id = *id;
-                                            let arrow = if is_col { "▶" } else { "▼" };
-                                            let brace = if *is_array { "[" } else { "{" };
-                                            let summary = if is_col { collapsed_summary(&line.kind) } else { String::new() };
-                                            let tail = comma(is_col && *trailing_comma);
-                                            rsx! {
-                                                div { class: "j-row", style: "padding-left: {pad}px",
-                                                    span {
-                                                        class: "j-toggle",
-                                                        onclick: move |_| {
-                                                            let mut s = collapsed.read().clone();
-                                                            if !s.insert(node_id) { s.remove(&node_id); }
-                                                            collapsed.set(s);
-                                                        },
-                                                        "{arrow} "
+                                                let brace = if *is_array { "[" } else { "{" };
+                                                let summary = if is_col {
+                                                    collapsed_summary(&line.kind)
+                                                } else {
+                                                    String::new()
+                                                };
+                                                let tail = comma(is_col && *trailing_comma);
+                                                rsx! {
+                                                    div {
+                                                        class: "j-row",
+                                                        "data-line": "{position + 1}",
+                                                        style: "padding-left: {pad + 70}px",
+                                                        button {
+                                                            class: "j-toggle",
+                                                            aria_expanded: !is_col,
+                                                            disabled: searching,
+                                                            aria_label: if is_col { "Expand JSON" } else { "Collapse JSON" },
+                                                            onclick: move |_| {
+                                                                let mut s = collapsed.read().clone();
+                                                                if !s.insert(node_id) {
+                                                                    s.remove(&node_id);
+                                                                }
+                                                                collapsed.set(s);
+                                                            },
+                                                            crate::icons::Icon { symbol: crate::icons::Symbol::Down }
+                                                        }
+                                                        if let Some(label) = key {
+                                                            span { class: "j-key", "{label}" }
+                                                            span { class: "j-punct", ": " }
+                                                        }
+                                                        if is_col {
+                                                            span { class: "j-summary", "{summary}{tail}" }
+                                                        } else {
+                                                            span { class: "j-punct", "{brace}" }
+                                                        }
                                                     }
-                                                    if is_col {
-                                                        span { class: "j-summary", "{summary}{tail}" }
-                                                    } else {
-                                                        span { class: "j-punct", "{brace}" }
+                                                }
+                                            }
+                                            LineKind::Close { id: _, is_array, trailing_comma } => {
+                                                let brace = if *is_array { "]" } else { "}" };
+                                                let tail = comma(*trailing_comma);
+                                                rsx! {
+                                                    div {
+                                                        class: "j-row",
+                                                        "data-line": "{position + 1}",
+                                                        style: "padding-left: {pad + 70}px",
+                                                        span { class: "j-punct", "{brace}{tail}" }
                                                     }
                                                 }
                                             }
-                                        }
-                                        LineKind::Close { id: _, is_array, trailing_comma } => {
-                                            let brace = if *is_array { "]" } else { "}" };
-                                            let tail = comma(*trailing_comma);
-                                            rsx! {
-                                                div { class: "j-row", style: "padding-left: {pad}px",
-                                                    span { class: "j-punct", "{brace}{tail}" }
+                                            LineKind::Kv { key, value, class, trailing_comma } => {
+                                                let tail = comma(*trailing_comma);
+                                                let k = key.clone().unwrap_or_default();
+                                                let cls = *class;
+                                                let v = value.clone();
+                                                rsx! {
+                                                    div {
+                                                        class: "j-row",
+                                                        "data-line": "{position + 1}",
+                                                        style: "padding-left: {pad + 70}px",
+                                                        span { class: "j-key", "{k}" }
+                                                        span { class: "j-punct", ": " }
+                                                        span { class: "{cls}", "{v}{tail}" }
+                                                    }
                                                 }
                                             }
-                                        }
-                                        LineKind::Kv { key, value, class, trailing_comma } => {
-                                            let tail = comma(*trailing_comma);
-                                            let k = key.clone().unwrap_or_default();
-                                            let cls = *class;
-                                            let v = value.clone();
-                                            rsx! {
-                                                div { class: "j-row", style: "padding-left: {pad}px",
-                                                    span { class: "j-key", "{k}" }
-                                                    span { class: "j-punct", ": " }
-                                                    span { class: "{cls}", "{v}{tail}" }
+                                            LineKind::Item { value, class, trailing_comma } => {
+                                                let tail = comma(*trailing_comma);
+                                                let cls = *class;
+                                                let v = value.clone();
+                                                rsx! {
+                                                    div {
+                                                        class: "j-row",
+                                                        "data-line": "{position + 1}",
+                                                        style: "padding-left: {pad + 70}px",
+                                                        span { class: "{cls}", "{v}{tail}" }
+                                                    }
                                                 }
                                             }
+                                        };
+                                        rsx! {
+                                            {row}
                                         }
-                                        LineKind::Item { value, class, trailing_comma } => {
-                                            let tail = comma(*trailing_comma);
-                                            let cls = *class;
-                                            let v = value.clone();
-                                            rsx! {
-                                                div { class: "j-row", style: "padding-left: {pad}px",
-                                                    span { class: "{cls}", "{v}{tail}" }
-                                                }
-                                            }
-                                        }
-                                    };
-                                    rsx! { {row} }
+                                    }
                                 }
                             }
                         }
@@ -521,5 +588,37 @@ pub(super) fn JsonTree(text: String) -> Element {
                 }
             }
         }
-    }}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn nested_keys_are_searchable_and_keep_balanced_subtrees() {
+        let lines = flatten(&json!({"records": [{"name": "Alex"}], "z": 3}));
+        let collapsed = [1].into_iter().collect();
+        assert_eq!(compute_visible(&lines, &collapsed, ""), vec![0, 1, 6, 7]);
+        for term in ["RECORDS", "alex"] {
+            assert_eq!(
+                compute_visible(&lines, &collapsed, term),
+                vec![0, 1, 2, 3, 4, 5, 7]
+            );
+        }
+        assert!(
+            matches!(&lines[1].kind, LineKind::Open { key: Some(key), trailing_comma: true, .. } if key == "\"records\"")
+        );
+        assert!(compute_visible(&lines, &collapsed, "unknown").is_empty());
+    }
+
+    #[test]
+    fn matching_an_empty_container_keeps_its_name_and_both_brackets() {
+        let lines = flatten(&json!({"a": {}, "b": []}));
+        assert_eq!(
+            compute_visible(&lines, &Default::default(), "b"),
+            vec![0, 3, 4, 5]
+        );
+    }
 }

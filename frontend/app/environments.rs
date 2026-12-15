@@ -13,12 +13,12 @@ pub(super) fn EnvironmentManager(
     rsx! {
         div { class: "modal-bg", div { class: "modal environment-manager", role: "dialog", aria_modal: "true", aria_label: "Manage environments",
             h3 { "Environments" }
-            p { class: "muted", "Choose an environment beside Send." }
+            p { class: "muted", "Editing an environment does not switch the active one." }
             div { class: "environment-manager-list",
                 if envs.is_empty() { p { class: "list-empty", "No environments yet. You can send a complete URL without one." } }
                 for env in envs {
                     div { class: "environment-manager-row",
-                        div { strong { "{env.name}" } small { "{env.variables.len()} variables" } }
+                        div { strong { "data-production":"{super::is_production(&env.name)}","{env.name}" } small { "{env.variables.len()} variables" } }
                         if active.as_ref() == Some(&env.name) { span { class: "environment-active", "Current" } }
                         button { class: "btn", aria_label: "Edit {env.name}", onclick: { let env = env.clone(); move |_| on_edit.call(env.clone()) }, "Edit" }
                     }
@@ -42,7 +42,7 @@ pub(super) fn NewEnvModal(on_close: EventHandler<()>, envs: Vec<Env>) -> Element
         div { class: "modal-bg",
             div { class: "modal",
                 h3 { "New environment" }
-                label { "name" }
+                label { "Name" }
                 input {
                     autofocus: true,
                     value: "{name}",
@@ -65,7 +65,7 @@ pub(super) fn NewEnvModal(on_close: EventHandler<()>, envs: Vec<Env>) -> Element
                 }
                 if let Some(e) = err.read().as_ref() { div { class: "error", "{e}" } }
                 div { class: "modal-actions",
-                    button { class: "btn", onclick: move |_| on_close.call(()), "cancel" }
+                    button { class: "btn", onclick: move |_| on_close.call(()), "Cancel" }
                     button {
                         class: "btn primary",
                         onclick: move |_| {
@@ -79,7 +79,7 @@ pub(super) fn NewEnvModal(on_close: EventHandler<()>, envs: Vec<Env>) -> Element
                                 }
                             });
                         },
-                        "create"
+                        "Create"
                     }
                 }
             }
@@ -124,15 +124,16 @@ pub(super) fn EditEnvModal(env: Env, on_close: EventHandler<()>) -> Element {
         div { class: "modal-bg",
             div { class: "modal wide",
                 h3 { "Environment settings" }
-                label { "name" }
+                label { "Name" }
                 input {
                     value: "{new_name}",
                     oninput: move |e| new_name.set(e.value()),
                 }
-                div { class: "muted small", "{env_path}" }
+                div { class: "env-path muted small", "{env_path}" }
+                p { class:"muted small", "Secret values stay in the vault. Other values are saved in the collection file." }
                 table { class: "vars",
                     thead { tr {
-                        th { "name" } th { "value" } th { "secret" } th { "" }
+                        th { "Name" } th { "Value" } th { "Secret" } th { "" }
                     } }
                     tbody {
                         for (idx, v) in vars.read().iter().enumerate() {
@@ -148,7 +149,7 @@ pub(super) fn EditEnvModal(env: Env, on_close: EventHandler<()>) -> Element {
                                     tr { key: "{idx}",
                                         td {
                                             input {
-                                                value: "{v.name}",
+                                                aria_label:"Variable {idx+1}",value: "{v.name}",
                                                 oninput: move |e| {
                                                     let mut cur = vars.read().clone();
                                                     let name = e.value();
@@ -161,7 +162,7 @@ pub(super) fn EditEnvModal(env: Env, on_close: EventHandler<()>) -> Element {
                                         }
                                         td {
                                             input {
-                                                r#type: if is_secret { "password" } else { "text" },
+                                                aria_label:"Value of variable {idx+1}",r#type: if is_secret { "password" } else { "text" },
                                                 value: "{value}",
                                                 placeholder: if !is_secret { "" } else if checking_secrets() { "Checking…" } else if secret_load_failed() { "Unavailable" } else { "Not set" },
                                                 disabled: is_secret && (checking_secrets() || secret_load_failed()),
@@ -182,7 +183,7 @@ pub(super) fn EditEnvModal(env: Env, on_close: EventHandler<()>) -> Element {
                                         td {
                                             input {
                                                 r#type: "checkbox",
-                                                checked: is_secret,
+                                                aria_label:"Store variable {idx+1} in the vault",checked: is_secret,
                                                 onchange: move |e| {
                                                     let mut cur = vars.read().clone();
                                                     let now_secret = e.checked();
@@ -215,7 +216,7 @@ pub(super) fn EditEnvModal(env: Env, on_close: EventHandler<()>) -> Element {
                                         }
                                         td {
                                             button {
-                                                class: "btn small danger",
+                                                class: "btn small danger", aria_label:"Remove variable {idx+1}",
                                                 onclick: move |_| {
                                                     let mut cur = vars.read().clone();
                                                     cur.remove(idx);
@@ -290,7 +291,7 @@ pub(super) fn EditEnvModal(env: Env, on_close: EventHandler<()>) -> Element {
                                 on_close.call(());
                             });
                         },
-                        "save"
+                        "Save"
                     }
                 }
             }

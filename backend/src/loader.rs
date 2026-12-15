@@ -68,8 +68,14 @@ fn dedup_url_params(req: &mut Request) {
 /// to parse (silently — a broken yml doesn't block loading the rest).
 pub fn load_collection(root: &Path) -> Result<Collection, String> {
     std::fs::create_dir_all(root).map_err(|e| format!("Could not open collection: {e}"))?;
+    let default_root = crate::paths::default_root();
     let mut c = Collection {
         root: root.to_string_lossy().to_string(),
+        default_root: if default_root.is_dir() {
+            default_root.to_string_lossy().into_owned()
+        } else {
+            String::new()
+        },
         ..Default::default()
     };
 

@@ -8,6 +8,8 @@
 mod activity;
 mod api;
 mod app;
+mod appearance;
+mod icons;
 mod notes;
 mod types;
 

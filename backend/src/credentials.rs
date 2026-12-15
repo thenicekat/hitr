@@ -49,9 +49,8 @@ pub fn protect(req: &mut Request, data: &mut VaultData) -> bool {
         changed = true;
     };
     if let Some(auth) = &mut req.http.auth_config {
-        if matches!(auth.mode.as_str(), "bearer" | "api_key" | "basic") {
-            protect_value("auth", &mut auth.token);
-        }
+        // A request can still hold an entered secret after switching auth modes.
+        protect_value("auth", &mut auth.token);
     }
     for (i, header) in req.http.headers.iter_mut().enumerate() {
         if sensitive_name(&header.name) {
@@ -98,6 +97,26 @@ pub fn has_literal_credentials(req: &Request) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn disabled_or_inherited_auth_never_persists_a_literal_token() {
+        for mode in ["none", ""] {
+            let mut req = Request::default();
+            req.http.auth_config = Some(crate::model::AuthConfig {
+                mode: mode.into(),
+                token: "inactive-token".into(),
+                ..Default::default()
+            });
+            assert!(has_literal_credentials(&req));
+            let mut vault = VaultData::default();
+            assert!(protect(&mut req, &mut vault));
+            assert!(!serde_yaml::to_string(&req)
+                .unwrap()
+                .contains("inactive-token"));
+            assert_eq!(vault.secrets.len(), 1);
+            assert!(!has_literal_credentials(&req));
+        }
+    }
+
     #[test]
     fn credentials_are_replaced_by_stable_vault_references() {
         let mut req = Request::default();

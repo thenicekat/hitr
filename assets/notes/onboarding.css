@@ -1,16 +1,16 @@
 .onboarding { display: flex; flex-direction: column; min-height: 0; height: 100%; }
-.onboarding-header { display: flex; align-items: center; gap: 9px; flex: none; min-height: 43px; padding: 0 12px 0 17px; border-bottom: 1px solid var(--border); background: var(--bg2); color: var(--fg-dim); font-size: 12px; cursor: grab; user-select: none; }
+.onboarding-header { display: flex; align-items: center; gap: 9px; flex: none; min-height: 48px; padding: 0 12px 0 17px; border-bottom: 1px solid var(--border); background: var(--bg2); color: var(--fg-dim); font-size: 12px; cursor: grab; user-select: none; }
 .onboarding-header .note-icon { width: 12px; height: 14px; }
 .onboarding-header .note-icon::after { left: 2px; top: 4px; width: 6px; height: 3px; }
 .onboarding-header .close { margin-left: auto; }
 .onboarding-content { flex: 1; min-height: 0; padding: 24px 23px 12px; overflow-y: auto; }
 .onboarding-progress { display: flex; align-items: center; gap: 5px; margin-bottom: 22px; }
-.onboarding-progress > span { width: 24px; height: 3px; border-radius: 2px; background: var(--border); }
-.onboarding-progress > .is-current { background: var(--fg-dim); }
+.onboarding-progress > span { width: 30px; height: 4px; border-radius: 2px; background: var(--border); }
+.onboarding-progress > .is-current { background: var(--accent); }
 .onboarding-progress small { margin-left: auto; color: var(--fg-mute); font-size: 10px; font-variant-numeric: tabular-nums; }
-.onboarding h2 { margin: 0 0 10px; color: var(--fg); font-size: 23px; font-weight: 600; line-height: 1.2; letter-spacing: -.5px; outline: none; }
+.onboarding h2 { margin: 0 0 10px; color: var(--fg); font-size: 24px; font-weight: 600; line-height: 1.2; letter-spacing: -.5px; outline: none; }
 .onboarding-description { margin: 0; color: var(--fg-dim); font-size: 13px; line-height: 1.55; }
-.onboarding-example { margin-top: 23px; border: 1px solid var(--border); border-radius: 7px; background: var(--bg2); }
+.onboarding-example { margin-top: 23px; border: 1px solid var(--border); border-radius: var(--panel-radius); background: var(--bg2); }
 .onboarding-note { padding: 17px; }
 .onboarding-note h3 { margin: 0 0 9px; color: var(--fg); font-size: 15px; font-weight: 600; }
 .onboarding-note p { margin: 0 0 16px; color: var(--fg-dim); font-size: 12px; line-height: 1.5; }
@@ -33,9 +33,27 @@
 .onboarding-error { margin: 12px 0 0; color: var(--danger); font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; }
 .onboarding-actions { display: flex; align-items: center; justify-content: space-between; flex: none; gap: 10px; padding: 16px 18px; border-top: 1px solid var(--border); }
 .onboarding-navigation { display: flex; align-items: center; gap: 7px; }
-.onboarding-actions button { min-height: 32px; padding: 6px 10px; border: 1px solid transparent; border-radius: 5px; font-size: 12px; }
+.onboarding-actions button { min-height: 32px; padding: 6px 10px; border: 1px solid transparent; border-radius: var(--control-radius); font-size: 12px; }
 .onboarding-skip, .onboarding-back { background: transparent; color: var(--fg-dim); }
 .onboarding-skip:hover, .onboarding-back:hover { background: var(--bg3); color: var(--fg); }
 .onboarding-next { background: var(--accent); color: var(--on-accent); }
 .onboarding-next:hover { background: var(--accent2); }
 .onboarding button:disabled { opacity: .5; cursor: default; }
+
+.onboarding-example { box-shadow: var(--control-shadow); background: var(--tint); }
+.onboarding-header .note-icon { color: var(--accent); }
+.onboarding-header > span { font-weight: 650; }
+.onboarding-header .onboarding-preview-button { color: var(--accent); background: var(--bg); }
+.onboarding-progress > .is-current { width: 48px; }
+.onboarding-task.is-done .onboarding-check { background: var(--success-tint); }
+@media (prefers-reduced-motion: no-preference) {
+  .onboarding-progress > span { transition: background-color var(--reveal); }
+  .onboarding-check { transition: border-color var(--feedback), transform var(--feedback); }
+  .onboarding-check:active { transform: scale(.9); }
+}
+.onboarding-header { background:var(--tint); }
+.onboarding-header .onboarding-preview-button { background:var(--lens); box-shadow:var(--lens-shadow); border:0; }
+.onboarding h2 { letter-spacing:-.7px; }
+.onboarding-example { background:var(--bg); box-shadow:var(--lens-shadow); border:0; }
+.onboarding-progress > span { border-radius:4px; }
+.onboarding-next { font-weight:600; }

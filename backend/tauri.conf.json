@@ -14,6 +14,11 @@
     "windows": [
       {
         "title": "Hitr APIs",
+        "transparent": true,
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true,
+        "trafficLightPosition": { "x": 16, "y": 18 },
+        "windowEffects": { "effects": ["sidebar"] },
         "visible": false,
         "focus": false,
         "width": 1400,

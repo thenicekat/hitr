@@ -16,15 +16,16 @@ cargo fmt --all -- --check
 cargo check --manifest-path backend/Cargo.toml
 cargo check --target wasm32-unknown-unknown
 cargo test --manifest-path backend/Cargo.toml
+cargo test -p hitr-ui
 cargo clippy --manifest-path backend/Cargo.toml -- -D warnings
 cargo clippy --target wasm32-unknown-unknown -- -D warnings
 ```
 
-Note HTML regression checks use Node.js 22 and a development-only DOM implementation, installed outside the repository:
+Note HTML, appearance, focus and keyboard regression checks use Node.js 22 and a development-only DOM implementation, installed outside the repository:
 
 ```sh
 npm install --prefix /tmp/hitr-note-tests --no-save --package-lock=false --ignore-scripts jsdom@26.1.0
-NODE_PATH=/tmp/hitr-note-tests/node_modules node --test tests/note-content.test.cjs
+NODE_PATH=/tmp/hitr-note-tests/node_modules node --test tests/*.test.cjs
 ```
 
 `assets/icons/icon.svg` is the editable icon source. Regenerate bundled icons with `cargo tauri icon assets/icons/icon.svg`. Keep its background opaque and full-bleed; the operating system supplies icon corner treatment.
