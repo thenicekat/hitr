@@ -280,7 +280,12 @@ pub(super) fn ImportOpenApiModal(
                                 if !pv.version.is_empty() {
                                     span { class: "import-version", "{pv.version}" }
                                 }
-                                p { class: "import-hint", "{pv.op_count} requests in {pv.folder_count} folders" }
+                                p { class: "import-hint",
+                                    "{pv.op_count}"
+                                    if pv.op_count == 1 { " request in " } else { " requests in " }
+                                    "{pv.folder_count}"
+                                    if pv.folder_count == 1 { " folder" } else { " folders" }
+                                }
                             }
                             if !pv.sample_ops.is_empty() {
                                 details {

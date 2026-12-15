@@ -7,6 +7,23 @@ Two Rust crates in one workspace:
 
 They communicate via Tauri's IPC bridge — the frontend calls Rust functions marked `#[tauri::command]` through `invoke("cmd_name", args)`.
 
+## Workspace and appearance
+
+The main window keeps collection, execution and draft state in
+`frontend/app/mod.rs`. The library groups a batch of requests by folder.
+Commands search the collection independently. The response component reads
+the current result and history through signals, and the JSON tree renders only
+the visible rows. The layout falls back to a stacked editor below 1100 points.
+
+Both crates compile `shared/preferences.rs`. Older profiles retain their
+manual appearance. New profiles follow the system. A separate tint choice
+defaults to Linen. The existing preferences event synchronizes both windows.
+`assets/shared/theme.css` defines the palettes and materials. The workspace
+uses a transparent title bar with Tauri sidebar vibrancy. On macOS 26 or later
+`backend/src/material.rs` also hosts the main web view in an AppKit glass view,
+including when the window is recreated. The editor surface stays opaque.
+Reduced transparency uses a solid frame and reduced motion disables transitions.
+
 ## Notes and reminders
 
 The floating window is `frontend/notes/mod.rs`. A note is still rich-text HTML, with

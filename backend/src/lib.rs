@@ -19,6 +19,8 @@ mod curl;
 mod history;
 mod http;
 mod loader;
+#[cfg(target_os = "macos")]
+mod material;
 #[cfg(unix)]
 pub mod mcp;
 mod mcp_inputs;
@@ -990,21 +992,18 @@ async fn pick_openapi_file(app: AppHandle) -> Result<Option<String>, String> {
         .map_err(|error| error.to_string())
 }
 
-#[derive(Clone, serde::Serialize, serde::Deserialize)]
-struct NotesPreferences {
-    dark: bool,
-    text_size: u8,
-    always_on_top: bool,
-    #[serde(default)]
-    hide_completed: bool,
-}
-impl Default for NotesPreferences {
-    fn default() -> Self {
-        Self {
-            dark: false,
-            text_size: 15,
-            always_on_top: true,
-            hide_completed: false,
+#[path = "../../shared/preferences.rs"]
+mod preferences;
+use preferences::NotesPreferences;
+
+impl NotesPreferences {
+    fn native_theme(&self) -> Option<tauri::Theme> {
+        if self.follow_system {
+            None
+        } else if self.dark {
+            Some(tauri::Theme::Dark)
+        } else {
+            Some(tauri::Theme::Light)
         }
     }
 }
@@ -1041,6 +1040,7 @@ fn save_notes_preferences(
         set_notes_always_on_top(&notes, preferences.always_on_top)?;
     }
     file.persist(path).map_err(|e| e.to_string())?;
+    window.app_handle().set_theme(preferences.native_theme());
     window
         .app_handle()
         .emit("notes-preferences-changed", &preferences)
@@ -1118,6 +1118,10 @@ fn workspace_window(app: &AppHandle, label: &str) -> Result<tauri::WebviewWindow
                 .focused(false)
                 .build()
                 .map_err(|e| e.to_string())?;
+            #[cfg(target_os = "macos")]
+            if label == "main" {
+                material::install(&window);
+            }
             if label == "notes" {
                 notes_window::reset(app);
             }
@@ -1203,6 +1207,12 @@ pub fn run() {
         .setup(move |app| {
             #[cfg(target_os = "macos")]
             app.handle().plugin(tauri_nspanel::init())?;
+            app.handle()
+                .set_theme(load_notes_preferences().unwrap_or_default().native_theme());
+            #[cfg(target_os = "macos")]
+            if let Some(main) = app.get_webview_window("main") {
+                material::install(&main);
+            }
             if let Some(notes) = app.get_webview_window("notes") {
                 configure_notes_window(&notes)?;
                 notes.show()?;
@@ -1352,7 +1362,46 @@ pub fn run() {
 
 #[cfg(test)]
 mod notes_tests {
-    use super::{note_link_url, read_note, write_note};
+    use super::{note_link_url, read_note, write_note, NotesPreferences};
+
+    #[test]
+    fn legacy_profiles_keep_their_appearance_and_new_profiles_follow_macos() {
+        assert_eq!(NotesPreferences::default().native_theme(), None);
+        for dark in [true, false] {
+            let legacy: NotesPreferences = serde_json::from_value(serde_json::json!({
+                "dark": dark, "text_size": 17, "always_on_top": false
+            }))
+            .unwrap();
+            let expected = if dark {
+                tauri::Theme::Dark
+            } else {
+                tauri::Theme::Light
+            };
+            assert_eq!(legacy.native_theme(), Some(expected));
+            assert_eq!(legacy.tint, super::preferences::Tint::Linen);
+            let bytes = serde_json::to_vec(&legacy).unwrap();
+            let stored: NotesPreferences = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(stored.native_theme(), Some(expected));
+            assert_eq!(stored.text_size, 17);
+            assert!(!stored.always_on_top);
+        }
+    }
+
+    #[test]
+    fn window_tint_round_trips_without_changing_appearance() {
+        use super::preferences::Tint;
+        let prefs = NotesPreferences {
+            tint: Tint::Sage,
+            ..Default::default()
+        };
+        let mut value = serde_json::to_value(&prefs).unwrap();
+        let stored: NotesPreferences = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(stored.tint, Tint::Sage);
+        assert!(stored.follow_system);
+        value["tint"] = "Future".into();
+        let fallback: NotesPreferences = serde_json::from_value(value).unwrap();
+        assert_eq!(fallback.tint, Tint::Linen);
+    }
 
     #[test]
     fn note_links_only_open_complete_web_addresses() {

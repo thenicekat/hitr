@@ -273,6 +273,8 @@ pub fn Notes() -> Element {
     });
 
     use_hook(move || {
+        document::eval(include_str!("../../assets/shared/theme.js"));
+        document::eval(include_str!("../../assets/shared/dialogs.js"));
         document::eval(include_str!("../../assets/notes/notes-drag.js"));
         spawn(async move {
             loop {
@@ -296,12 +298,13 @@ pub fn Notes() -> Element {
     });
 
     use_effect(move || {
-        let theme = if preferences().dark { "dark" } else { "light" };
+        let theme = preferences().appearance();
         if let Some(root) = web_sys::window()
             .and_then(|w| w.document())
             .and_then(|d| d.document_element())
         {
-            let _ = root.set_attribute("data-theme", theme);
+            let _ = root.set_attribute("data-appearance", theme);
+            let _ = root.set_attribute("data-tint", &format!("{:?}", preferences.read().tint));
         }
     });
 
@@ -513,17 +516,23 @@ pub fn Notes() -> Element {
                         }
                     }
                     if settings() {
-                        div { class: "preferences",
+                        div { class: "preferences", role:"dialog",aria_label:"Note preferences",
                             div { class: "preferences-title", "Preferences" }
                             label {
                                 "Appearance"
                                 select {
-                                    value: if preferences().dark { "dark" } else { "light" },
+                                    value: preferences().appearance(),
                                     disabled: !preferences_ready() || preferences_busy(),
-                                    onchange: move |e| preferences.write().dark = e.value() == "dark",
+                                    onchange: move |e| preferences.write().set_appearance(&e.value()),
+                                    option { value: "system", "System" }
                                     option { value: "light", "Light" }
                                     option { value: "dark", "Dark" }
                                 }
+                            }
+                            crate::appearance::Tints {
+                                selected: preferences().tint,
+                                disabled: !preferences_ready() || preferences_busy(),
+                                choose: move |tint| preferences.write().tint = tint,
                             }
                             label {
                                 "Text size"
