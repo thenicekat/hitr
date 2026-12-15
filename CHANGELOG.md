@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.5.1 (2026-12-15)
+
+- Simplify request tabs and remove the redundant environment access note.
+
 ## 0.5.0 (2026-12-15)
 
 - Redesign the macOS API workspace and add ⌘K request actions.
