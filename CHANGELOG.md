@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.5.2 (2026-12-16)
+
+- Bring MCP settings, activity, environment variables, and per-environment permissions into the Agent Access & Environments tab.
+- Add a full-window Notes tab for the existing notebook, tasks, and reminders. The floating notes icon hides while the main window is open and returns when it closes.
+
 ## 0.5.1 (2026-12-15)
 
 - Simplify request tabs and remove the redundant environment access note.
