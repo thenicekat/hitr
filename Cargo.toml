@@ -41,8 +41,9 @@ opt-level = 3
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
 [profile.release]
-codegen-units = 1
-lto = true
+# Thin LTO and parallel code generation keep release builds practical in CI.
+codegen-units = 8
+lto = "thin"
 opt-level = 3
 panic = "abort"
 # Preserve wasm-bindgen metadata; LLVM 23 removes it when stripping all symbols.
