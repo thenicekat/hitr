@@ -25,6 +25,10 @@ pub enum Symbol {
     Rows,
     Close,
     Globe,
+    Parameters,
+    Headers,
+    Braces,
+    Key,
 }
 
 #[component]
@@ -47,6 +51,12 @@ pub fn Icon(symbol: Symbol) -> Element {
         Copy => {
             "M10 8h9q2 0 2 2v9q0 2-2 2h-9q-2 0-2-2v-9q0-2 2-2ZM4 16Q3 16 3 14V5Q3 3 5 3H14Q16 3 16 4"
         }
+        Parameters => "M4 7h5m4 0h7M4 17h7m4 0h5M9 5v4m6 6v4",
+        Headers => "M4 6h16M4 12h16M4 18h10",
+        Braces => {
+            "M9 3C7 3 7 4 7 6v2c0 2-1 4-3 4 2 0 3 2 3 4v2c0 2 0 3 2 3M15 3c2 0 2 1 2 3v2c0 2 1 4 3 4-2 0-3 2-3 4v2c0 2 0 3-2 3"
+        }
+        Key => "M14 8a4 4 0 1 1 1 2.65L9 17H6v3H3v-3l8.35-8.35A4 4 0 0 1 14 8Z",
         More => "M5 12h.1m6.9 0h.1m6.9 0h.1",
         Send => "M4 12h16M13 5l7 7-7 7",
         Tune => {

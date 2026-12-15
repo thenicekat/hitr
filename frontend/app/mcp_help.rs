@@ -248,7 +248,6 @@ pub fn McpHelpPanel(
                             }
                         }
                         }
-                        p { class: "mcp-hint", "Grants cover every saved request in this collection. A fixed URL can still point to another server." }
                         details { class:"sharing",
                             summary { "Sharing and inputs"
                                 small {

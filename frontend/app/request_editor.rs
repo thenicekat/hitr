@@ -136,23 +136,6 @@ fn has_authorization(http: &HttpSpec) -> bool {
         .any(|h| h.enabled != Some(false) && h.name.eq_ignore_ascii_case("authorization"))
 }
 
-fn auth_label(http: &HttpSpec, env: Option<&Env>) -> &'static str {
-    let header = has_authorization(http);
-    let mode = http.auth_config.as_ref().map_or("", |a| a.mode.as_str());
-    match mode {
-        "api_key" if header => "Key + header",
-        _ if header => "Header",
-        "api_key" => "API key",
-        "bearer" => "Bearer",
-        "basic" => "Basic",
-        "none" => "None",
-        _ if env.is_some_and(|e| e.variables.iter().any(|v| v.name == "bearerToken")) => {
-            "Environment"
-        }
-        _ => "None",
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum EditorTab {
     Params,
@@ -223,7 +206,6 @@ pub(super) fn RequestEditor(
     let environment = envs.iter().find(|e| e.name == selected);
     let production = super::is_production(&selected);
     let origin = public_origin(&draft.read().http.url, environment);
-    let auth = auth_label(&draft.read().http, environment);
     let enabled = |items: &[KV]| {
         items
             .iter()
@@ -458,11 +440,11 @@ pub(super) fn RequestEditor(
                 class: "req-tabs",
                 role: "tablist",
                 aria_label: "Request details",
-                for (value, label) in [
-                    (EditorTab::Params, "Parameters"),
-                    (EditorTab::Headers, "Headers"),
-                    (EditorTab::Body, "Body"),
-                    (EditorTab::Auth, "Auth"),
+                for (value, label, symbol) in [
+                    (EditorTab::Params, "Parameters", Symbol::Parameters),
+                    (EditorTab::Headers, "Headers", Symbol::Headers),
+                    (EditorTab::Body, "Body", Symbol::Braces),
+                    (EditorTab::Auth, "Auth", Symbol::Key),
                 ]
                 {
                     button {
@@ -473,6 +455,7 @@ pub(super) fn RequestEditor(
                         aria_controls: "request-details",
                         tabindex: if tab() == value { "0" } else { "-1" },
                         onclick: move |_| tab.set(value),
+                        Icon { symbol }
                         "{label}"
                         match value {
                             EditorTab::Params if parameter_count > 0 => rsx! {
@@ -480,12 +463,6 @@ pub(super) fn RequestEditor(
                             },
                             EditorTab::Headers if header_count > 0 => rsx! {
                                 small { "{header_count}" }
-                            },
-                            EditorTab::Body if draft.read().http.body.kind.is_some() => rsx! {
-                                small { "{body_type_label(draft.read().http.body.kind.as_deref())}" }
-                            },
-                            EditorTab::Auth => rsx! {
-                                small { "{auth}" }
                             },
                             _ => rsx! {},
                         }
@@ -696,14 +673,6 @@ fn KVEditor(items: Signal<Vec<KV>>, on_change: EventHandler<()>) -> Element {
                 "Add row"
             }
         }
-    }
-}
-
-fn body_type_label(kind: Option<&str>) -> &str {
-    match kind {
-        Some("json") => "JSON",
-        Some("text") => "Text",
-        other => other.unwrap_or_default(),
     }
 }
 
@@ -954,14 +923,14 @@ mod tests {
             }),
             ..Default::default()
         };
-        assert_eq!(auth_label(&http, None), "None");
+        assert!(!has_authorization(&http));
         http.headers.push(KV {
             name: "Authorization".into(),
             ..Default::default()
         });
-        assert_eq!(auth_label(&http, None), "Header");
+        assert!(has_authorization(&http));
         http.headers[0].enabled = Some(false);
-        assert_eq!(auth_label(&http, None), "None");
+        assert!(!has_authorization(&http));
     }
 
     #[test]
