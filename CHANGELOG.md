@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.5.3 (2026-12-16)
+
+- Add icons to the workspace tabs and underline the active tab in the top bar.
+- Use the same themed background for the full-window Notes and Requests tabs.
+
 ## 0.5.2 (2026-12-16)
 
 - Bring MCP settings, activity, environment variables, and per-environment permissions into the Agent Access & Environments tab.
