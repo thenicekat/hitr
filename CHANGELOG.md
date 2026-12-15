@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.5.0 (2026-12-15)
+
+- Redesign the macOS API workspace and add ⌘K request actions.
+
 ## 0.4.2 (2026-12-14)
 
 - Unlock the vault directly from Agent activity and keep its state in sync across windows.

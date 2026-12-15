@@ -1,6 +1,6 @@
 [package]
 name = "hitr"
-version = "0.4.2"
+version = "0.5.0"
 license-file = "../LICENSE"
 description = "Private API requests, notes, tasks, and quiet reminders"
 authors = ["Hitr contributors"]
