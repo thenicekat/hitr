@@ -184,11 +184,11 @@ enum Page {
 }
 
 impl Page {
-    fn tab(self) -> (&'static str, &'static str) {
+    fn tab(self) -> (&'static str, &'static str, Symbol) {
         match self {
-            Self::Requests => ("requests", "Requests"),
-            Self::AgentAccess => ("agent-access", "Agent Access & Environments"),
-            Self::Notes => ("notes", "Notes"),
+            Self::Requests => ("requests", "Requests", Symbol::File),
+            Self::AgentAccess => ("agent-access", "Agent Access & Environments", Symbol::Agent),
+            Self::Notes => ("notes", "Notes", Symbol::Notes),
         }
     }
 }
@@ -945,7 +945,7 @@ pub fn App() -> Element {
                         div { class: "workspace-tabs", role: "tablist", aria_label: "API workspace",
                             for tab in [Page::Requests, Page::AgentAccess, Page::Notes] {
                                 {
-                                    let (id, label) = tab.tab();
+                                    let (id, label, icon) = tab.tab();
                                     let selected = page() == tab;
                                     rsx! {
                                         button {
@@ -968,6 +968,7 @@ pub fn App() -> Element {
                                                     page.set(tab);
                                                 }
                                             },
+                                            Icon { symbol: icon }
                                             "{label}"
                                             if tab == Page::AgentAccess && waiting > 0 {
                                                 span { class: "workspace-pending", aria_hidden: "true", "{waiting}" }

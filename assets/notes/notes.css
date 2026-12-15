@@ -209,6 +209,7 @@ footer { display: flex; align-items: center; justify-content: space-between; fle
 .preferences .tint-picker { margin:0 -3px 14px; }
 
 /* The full notebook uses the workspace frame and keeps long notes readable. */
+.notes-workspace { --paper:var(--bg); }
 .notes-workspace .pad { height:100%; margin:0; border:0; border-radius:inherit; box-shadow:none; animation:none; }
 .notes-workspace .pad-header { height:52px; padding-inline:24px; border-bottom:1px solid var(--border); cursor:default; }
 .notes-workspace .note-switcher { flex:0 1 320px; }
