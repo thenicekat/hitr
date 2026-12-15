@@ -7,7 +7,6 @@ pub enum Symbol {
     Down,
     Search,
     Plus,
-    Notes,
     Folder,
     Agent,
     Settings,
@@ -39,7 +38,6 @@ pub fn Icon(symbol: Symbol) -> Element {
         Down => "m6 9 6 6 6-6",
         Search => "M17 10.5a6.5 6.5 0 1 1-13 0 6.5 6.5 0 1 1 13 0ZM15.5 15.5 21 21",
         Plus => "M5 12h14M12 5v14",
-        Notes => "M6 2h12q2 0 2 2v16q0 2-2 2H6q-2 0-2-2V4q0-2 2-2ZM8 9h8M8 14h8",
         Folder => "M3 7V6q0-2 2-2h5l3 3h6q2 0 2 2v9q0 2-2 2H5q-2 0-2-2ZM3 9h18",
         Agent => "M12 3 21 8v9l-9 5-9-5V8ZM3 8l9 5 9-5M12 13v9M7.5 5.5l9 5",
         Settings => {

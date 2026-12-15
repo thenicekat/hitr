@@ -7,15 +7,15 @@ mod commands;
 mod library;
 mod response;
 use crate::icons::{Icon, Symbol};
+mod agent_access;
 mod environments;
 mod imports;
 mod json_tree;
-mod mcp_help;
 mod request_editor;
 
-use self::mcp_help::McpHelpPanel;
 use crate::api;
 use crate::types::*;
+use agent_access::{AgentAccess, use_mcp_settings};
 use commands::{Command, Commands};
 use dioxus::prelude::*;
 use environments::{EditEnvModal, EnvironmentManager, NewEnvModal};
@@ -77,7 +77,7 @@ fn install_shortcuts(fire: Callback<()>) {
     let cb = Closure::<dyn FnMut(web_sys::KeyboardEvent)>::new(move |e: web_sys::KeyboardEvent| {
         let mod_key = e.meta_key() || e.ctrl_key();
         if shortcut_document
-            .query_selector(".modal-bg, .mcp-help")
+            .query_selector(".modal-bg, .request-workspace[hidden]")
             .ok()
             .flatten()
             .is_some()
@@ -170,11 +170,27 @@ static WORKSPACE_CSS: Asset = asset!("/assets/workspace/workspace.css");
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Modal {
     None,
-    ManageEnvs,
     NewEnv,
     EditEnv,
     ImportCurl,
     ImportOpenApi,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Page {
+    Requests,
+    AgentAccess,
+    Notes,
+}
+
+impl Page {
+    fn tab(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Requests => ("requests", "Requests"),
+            Self::AgentAccess => ("agent-access", "Agent Access & Environments"),
+            Self::Notes => ("notes", "Notes"),
+        }
+    }
 }
 
 #[derive(Clone, PartialEq)]
@@ -230,6 +246,8 @@ pub fn App() -> Element {
     let mut navigating = use_signal(|| false);
     let mut ready = use_signal(|| false);
     let mut sidebar_hidden = use_signal(|| false);
+    let mut page = use_signal(|| Page::Requests);
+    let mut notes_opened = use_signal(|| false);
     let mut commands_open = use_signal(|| false);
     let mut recent_requests = use_signal(Vec::<String>::new);
     use_context_provider(|| commands::Workspace {
@@ -270,7 +288,25 @@ pub fn App() -> Element {
     let mut collection_menu = use_signal(|| false);
     let calls = crate::activity::use_activity();
     let waiting = crate::activity::pending(&calls.read());
-    let mut mcp_help_open = use_signal(|| false);
+    let mut show_activity = use_signal(|| false);
+    let open_agent_access = use_callback(move |()| {
+        let has_pending = crate::activity::pending(&calls.peek()) > 0;
+        if *page.peek() != Page::AgentAccess || has_pending {
+            show_activity.set(has_pending);
+        }
+        page.set(Page::AgentAccess);
+    });
+    let open_environments = use_callback(move |()| {
+        show_activity.set(false);
+        page.set(Page::AgentAccess);
+        document::eval(
+            "requestAnimationFrame(()=>document.getElementById('workspace-environments-title')?.focus())",
+        );
+    });
+    let root = use_memo(move || collection.read().root.clone());
+    let management_visible = use_memo(move || page() == Page::AgentAccess);
+    let mcp_settings = use_mcp_settings(management_visible, root);
+    use_context_provider(|| mcp_settings);
 
     let load_all =
         use_callback(move |()| {
@@ -442,6 +478,7 @@ pub fn App() -> Element {
             }
             let opening_draft = id.is_none();
             selected_req.set(id);
+            page.set(Page::Requests);
             navigating.set(false);
             if opening_draft {
                 document::eval(
@@ -546,8 +583,10 @@ pub fn App() -> Element {
         document::eval(
             r#"
             document.addEventListener('keydown', event => {
-                if (document.querySelector('.modal-bg, .mcp-help')) return;
+                if (document.querySelector('.modal-bg')) return;
                 const action = {n:'new-request', k:'quick-actions', s:'save-request'}[event.key.toLowerCase()];
+                if (action === 'quick-actions' && event.target.closest?.('#workspace-notes')) return;
+                if (action === 'save-request' && document.querySelector('.request-workspace[hidden]')) return;
                 if ((event.metaKey || event.ctrlKey) && action) {
                     event.preventDefault();
                     document.getElementById(action)?.click();
@@ -641,7 +680,8 @@ pub fn App() -> Element {
     };
 
     let environment_needs_unlock =
-        vault_locked() && matches!(modal(), Modal::ManageEnvs | Modal::EditEnv | Modal::NewEnv);
+        vault_locked() && matches!(modal(), Modal::EditEnv | Modal::NewEnv);
+    let notes_visible = page() == Page::Notes;
     rsx! {
         link { rel: "stylesheet", href: THEME }
         link { rel: "stylesheet", href: CSS }
@@ -702,10 +742,10 @@ pub fn App() -> Element {
                     }
                 }
             }
-            div { class: "main", "data-compact": sidebar_hidden(),
+            div { class: "main", "data-compact": sidebar_hidden() || notes_visible,
                 aside {
                     class: "pane requests",
-                    hidden: sidebar_hidden(),
+                    hidden: sidebar_hidden() || notes_visible,
                     aria_label: "Saved requests",
                     div { class: "rail-drag", "data-tauri-drag-region": "",
                         button {
@@ -869,36 +909,7 @@ pub fn App() -> Element {
                         on_select: move |id| navigate.call(Some(id)),
                     }
                     footer { class: "collection-footer",
-                        button {
-                            class: "btn ghost topbar-icon agent-toggle",
-                            "data-waiting": waiting,
-                            title: if waiting > 0 { format!("Review {waiting} pending MCP request(s)") } else { "Agent access (MCP)".into() },
-                            aria_label: if waiting > 0 { format!("Agent access (MCP), {waiting} waiting") } else { "Agent access (MCP)".into() },
-                            aria_expanded: mcp_help_open(),
-                            onclick: move |_| mcp_help_open.set(true),
-                            Icon { symbol: Symbol::Agent }
-                            if waiting > 0 {
-                                "Review requests"
-                                strong { "{waiting}" }
-                            } else {
-                                "Agent access"
-                                small { "MCP" }
-                            }
-                        }
                         div { class: "rail-actions",
-                            button {
-                                class: "btn ghost workspace-notes",
-                                title: "Notes, tasks and reminders",
-                                onclick: move |_| {
-                                    spawn(async move {
-                                        if let Err(message) = api::open_notes_workspace().await {
-                                            error.set(Some(message));
-                                        }
-                                    });
-                                },
-                                Icon { symbol: Symbol::Notes }
-                                "Notes"
-                            }
                             button {
                                 class: "btn icon",
                                 title: "Settings",
@@ -912,7 +923,7 @@ pub fn App() -> Element {
                 }
                 div { class: "desk",
                     header { class: "window-tools", "data-tauri-drag-region": "",
-                        if sidebar_hidden() {
+                        if sidebar_hidden() && !notes_visible {
                             button {
                                 class: "btn icon sidebar-toggle",
                                 aria_label: "Show sidebar",
@@ -920,27 +931,51 @@ pub fn App() -> Element {
                                 onclick: move |_| sidebar_hidden.set(false),
                                 Icon { symbol: Symbol::Rail }
                             }
-                            button {
-                                class: "btn ghost agent-toggle",
-                                "data-waiting": waiting,
-                                aria_label: "Agent access (MCP)",
-                                onclick: move |_| mcp_help_open.set(true),
-                                Icon { symbol: Symbol::Agent }
-                                if waiting > 0 {
-                                    strong { "{waiting}" }
-                                } else {
-                                    "MCP"
-                                }
-                            }
                         }
                         button {
                             class: "btn ghost",
                             id: "quick-actions",
                             title: "Search requests and actions (⌘K)",
+                            aria_label: "Commands",
                             onclick: move |_| commands_open.set(true),
                             Icon { symbol: Symbol::Search }
-                            "Commands"
+                            span { class: "toolbar-label", "Commands" }
                             kbd { "⌘K" }
+                        }
+                        div { class: "workspace-tabs", role: "tablist", aria_label: "API workspace",
+                            for tab in [Page::Requests, Page::AgentAccess, Page::Notes] {
+                                {
+                                    let (id, label) = tab.tab();
+                                    let selected = page() == tab;
+                                    rsx! {
+                                        button {
+                                            key: "{id}",
+                                            id: "workspace-{id}-tab",
+                                            class: "workspace-tab",
+                                            role: "tab",
+                                            aria_selected: selected,
+                                            aria_controls: "workspace-{id}",
+                                            tabindex: if selected { "0" } else { "-1" },
+                                            aria_label: (tab == Page::AgentAccess && waiting > 0)
+                                                .then(|| format!("{label}, {waiting} pending")),
+                                            onclick: move |_| {
+                                                if tab == Page::AgentAccess {
+                                                    open_agent_access.call(());
+                                                } else {
+                                                    if tab == Page::Notes {
+                                                        notes_opened.set(true);
+                                                    }
+                                                    page.set(tab);
+                                                }
+                                            },
+                                            "{label}"
+                                            if tab == Page::AgentAccess && waiting > 0 {
+                                                span { class: "workspace-pending", aria_hidden: "true", "{waiting}" }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                         span { class: "drag-space", "data-tauri-drag-region": "" }
                         button {
@@ -960,10 +995,12 @@ pub fn App() -> Element {
                                 }
                             },
                             Icon { symbol: if vault_locked() { Symbol::Locked } else { Symbol::Unlocked } }
-                            if vault_locked() {
-                                "Unlock vault"
-                            } else {
-                                "Lock vault"
+                            span { class: "toolbar-label",
+                                if vault_locked() {
+                                    "Unlock vault"
+                                } else {
+                                    "Lock vault"
+                                }
                             }
                         }
                         details { class: "tint-menu",
@@ -978,6 +1015,7 @@ pub fn App() -> Element {
                         }
                         div {
                             class: "layout-control",
+                            hidden: page() != Page::Requests,
                             role: "group",
                             aria_label: "Request layout",
                             for side_by_side in [false, true] {
@@ -1000,8 +1038,12 @@ pub fn App() -> Element {
                             }
                         }
                     }
-                    main {
+                    div {
+                        id: "workspace-requests",
                         class: "pane response request-workspace",
+                        role: "tabpanel",
+                        aria_labelledby: "workspace-requests-tab",
+                        hidden: page() != Page::Requests,
                         "data-layout": if preferences().side_by_side { "side-by-side" } else { "stacked" },
                         RequestEditor {
                             draft,
@@ -1023,7 +1065,7 @@ pub fn App() -> Element {
                             selected_env,
                             vault_locked: vault_locked(),
                             on_unlock: move |_| unlocking.set(true),
-                            on_manage_env: move |_| modal.set(Modal::ManageEnvs),
+                            on_manage_env: open_environments,
                             on_toast: move |message| toast.set(Some(message)),
                             on_error: move |message| error.set(Some(message)),
                             on_duplicate: move |_| {
@@ -1077,6 +1119,39 @@ pub fn App() -> Element {
                             on_toast: move |message| toast.set(Some(message)),
                         }
                     }
+                    AgentAccess {
+                        visible: page() == Page::AgentAccess,
+                        calls,
+                        show_activity,
+                        vault_locked: vault_locked(),
+                        collection_root: root.clone(),
+                        EnvironmentManager {
+                            envs: collection.read().envs.clone(),
+                            active: selected_env(),
+                            vault_locked: vault_locked(),
+                            on_unlock: move |_| unlocking.set(true),
+                            on_edit: move |env| {
+                                editing_env.set(Some(env));
+                                modal.set(Modal::EditEnv);
+                            },
+                            on_new: move |_| modal.set(Modal::NewEnv),
+                        }
+                    }
+                    div {
+                        id: "workspace-notes",
+                        class: "notes-workspace",
+                        role: "tabpanel",
+                        aria_labelledby: "workspace-notes-tab",
+                        hidden: !notes_visible,
+                        if notes_opened() {
+                            crate::notes::Notebook {
+                                calls,
+                                floating: false,
+                                visible: notes_visible,
+                                on_close_error: move |message| error.set(Some(message)),
+                            }
+                        }
+                    }
                 }
             }
             if commands_open() {
@@ -1090,9 +1165,9 @@ pub fn App() -> Element {
                             Command::Save => save.call(()),
                             Command::Curl => modal.set(Modal::ImportCurl),
                             Command::OpenApi => modal.set(Modal::ImportOpenApi),
-                            Command::Environments => modal.set(Modal::ManageEnvs),
+                            Command::Environments => open_environments.call(()),
                             Command::Settings => settings.set(true),
-                            Command::Agent => mcp_help_open.set(true),
+                            Command::Agent => open_agent_access.call(()),
                             Command::Copy(id, format) => {
                                 let request = if draft.peek().id == id {
                                     Some(draft.peek().clone())
@@ -1209,23 +1284,11 @@ pub fn App() -> Element {
             match modal() {
                 _ if environment_needs_unlock => rsx! {},
                 Modal::None => rsx! {},
-                Modal::ManageEnvs => rsx! {
-                    EnvironmentManager {
-                        envs: collection.read().envs.clone(),
-                        active: selected_env(),
-                        on_edit: move |env| {
-                            editing_env.set(Some(env));
-                            modal.set(Modal::EditEnv);
-                        },
-                        on_new: move |_| modal.set(Modal::NewEnv),
-                        on_close: move |_| modal.set(Modal::None),
-                    }
-                },
                 Modal::NewEnv => rsx! {
                     NewEnvModal {
                         envs: collection.read().envs.clone(),
                         on_close: move |_| {
-                            modal.set(Modal::ManageEnvs);
+                            modal.set(Modal::None);
                             load_all.call(());
                         },
                     }
@@ -1235,7 +1298,8 @@ pub fn App() -> Element {
                         EditEnvModal {
                             env,
                             on_close: move |_| {
-                                modal.set(Modal::ManageEnvs);
+                                modal.set(Modal::None);
+                                editing_env.set(None);
                                 load_all.call(());
                             },
                         }
@@ -1269,21 +1333,9 @@ pub fn App() -> Element {
                         unlocking.set(false);
                         if environment_needs_unlock {
                             modal.set(Modal::None);
+                            editing_env.set(None);
                         }
                     },
-                }
-            }
-            if mcp_help_open() && !unlocking() {
-                div {
-                    class: "agent-shade",
-                    onclick: move |_| mcp_help_open.set(false),
-                }
-                McpHelpPanel {
-                    calls,
-                    on_unlock: move |_| unlocking.set(true),
-                    vault_locked: vault_locked(),
-                    envs: collection.read().envs.clone(),
-                    on_close: move |_| mcp_help_open.set(false),
                 }
             }
             if let Some(message) = toast() {

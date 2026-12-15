@@ -27,7 +27,7 @@ Environments start with no access. Choose one of two modes for each environment 
 
 Choose an expiry separately. For example, give an agent five minutes of **Fully approved** access for a batch of staging requests, or keep **Approval required** on a sensitive environment until revoked.
 
-Open **Agent access (MCP) → Activity** or click the floating badge to review a request. Lock the vault to pause MCP. Revoking access can stop a pending call. It cannot undo a request the server has already received.
+Open **Agent Access & Environments → Activity** or click the floating badge to review a request. Lock the vault to pause MCP. Revoking access can stop a pending call. It cannot undo a request the server has already received.
 
 Grants apply to **all local MCP clients** and every saved request in the active collection that can use that environment. Responses may contain sensitive data. [Read about permissions and redaction](docs/AGENT_ACCESS.md) before connecting a private API.
 
@@ -37,7 +37,7 @@ Grants apply to **all local MCP clients** and every saved request in the active 
 - Save requests as local YAML. Hitr preserves examples and comments and checks for changes from other editors.
 - Keep supported credentials in an encrypted vault. Copy cURL with credentials redacted by default.
 - Inspect the last 20 manual responses per saved request. Restore deleted requests and environments or export a backup.
-- Keep notes, tasks and quiet reminders in the floating panel. [See the shortcuts and workflow](docs/QUICKSTART.md).
+- Keep notes, tasks and reminders in the **Notes** tab or the floating panel. [See the shortcuts and workflow](docs/QUICKSTART.md).
 
 ## Install
 

@@ -68,17 +68,6 @@ input:focus, textarea:focus { outline: none; }
 .scheme { border-radius:50%; width:16px; height:16px; border:1px solid var(--edge); background:#f7ede0; }
 .scheme.dark { background:#26262b; }
 .scheme.system { background:linear-gradient(120deg,#f7ede0 49%,#26262b 51%); }
-.environment-manager { display: flex; flex-direction: column; overflow: hidden; }
-.environment-manager h3 { margin-bottom: 6px; }
-.environment-manager > p { margin: 0 0 12px; font-size: 12px; line-height: 1.5; }
-.environment-manager-list { min-height: 0; overflow-y: auto; }
-.environment-manager-row { display: flex; align-items: center; gap: 12px; padding: 7px 0; border-bottom: 1px solid var(--border); }
-.environment-manager-row > div { display: flex; flex: 1; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; min-width: 0; overflow-wrap: anywhere; }
-.environment-manager-row strong { font-size: 13px; font-weight: 600; }
-.environment-manager-row small { font-size: 12px; color: var(--fg-mute); }
-.environment-manager .modal-actions { flex: none; margin-top: 12px; }
-.environment-active { color: var(--fg-mute); font-size: 12px; }
-
 /* Quick actions keep the search field and the keyboard hints still as results change. */
 .command-bg { z-index:180; background:#17151938; -webkit-backdrop-filter:blur(5px); backdrop-filter:blur(5px); }
 .modal.commands {
@@ -239,28 +228,7 @@ input:focus, textarea:focus { outline: none; }
   .import-dialog .import-file-path { flex-basis: 100%; }
 }
 
-.mcp-help {
-  position: fixed;
-  inset: 48px 12px auto auto;
-  z-index: 140;
-  width: min(430px, calc(100vw - 24px));
-  max-height: calc(100vh - 62px);
-  overflow: auto;
-  color: var(--fg);
-  background: var(--bg2);
-  border: 1px solid var(--border);
-  border-radius: var(--panel-radius);
-}
-.mcp-panel-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 9px 12px 9px 16px;
-  border-bottom: 1px solid var(--border);
-}
-.mcp-panel-header h2 { margin: 0; font-size: 15px; font-weight: 650; }
-.mcp-help .mcp-close { color: var(--fg-dim); font-family: inherit; font-size: 19px; }
-.mcp-access, .mcp-setup { padding: 12px 16px; }
+.mcp-access, .mcp-setup { padding: 16px 0; }
 .mcp-setup { border-top: 1px solid var(--border); }
 .mcp-access-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .mcp-access-row label { font-weight: 600; cursor: pointer; }
@@ -294,15 +262,7 @@ input:focus, textarea:focus { outline: none; }
 .mcp-switch:disabled { opacity: .6; cursor: default; }
 .mcp-hint, .mcp-error { margin: 8px 0 0; font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; }
 .mcp-hint { color: var(--fg-dim); }
-.mcp-environments { margin: 16px 0 0; padding: 12px; border: 1px solid var(--border); border-radius: 6px; }
-.mcp-environments legend { padding: 0 4px; font-weight: 600; }
-.mcp-environments .mcp-hint { margin: 0 0 10px; }
-.mcp-env { padding: 10px 0; }
-.mcp-env + .mcp-env { border-top: 1px solid var(--border); }
-.mcp-env:first-of-type { padding-top: 2px; }
-.mcp-env:last-child { padding-bottom: 0; }
-.mcp-env-heading, .mcp-expiry { display: flex; gap: 7px; align-items: center; }
-.mcp-env-heading > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.mcp-expiry { display: flex; gap: 7px; align-items: center; }
 .mcp-env-summary { font-size: 11px; color: var(--fg-dim); font-variant-numeric: tabular-nums; margin-top: 3px; }
 .mcp-modes { display: flex; padding: 3px; margin: 10px 0 7px; border: 1px solid var(--border); border-radius: 7px; background: var(--bg3); }
 .mcp-modes button { flex: 1; border: 0; border-radius: 4px; background: transparent; color: var(--fg-dim); font: inherit; font-size: 12px; padding: 7px 2px; cursor: pointer; }
@@ -343,16 +303,9 @@ input:focus, textarea:focus { outline: none; }
 }
 .mcp-snippet:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 
-.mcp-view { margin-left:auto; margin-right:8px; }
-.mcp-help { background:var(--bg); }
-.mcp-panel-header { position:sticky; top:0; z-index:1; background:var(--bg); }
-.mcp-panel-header h2 { font-size:17px; letter-spacing:-.02em; }
-.mcp-help .mcp-close { font-size:20px; }
 .mcp-setup { padding-block:14px; }
 .mcp-access-row { margin-top:14px; }
 .mcp-access-row:first-child { margin-top:0; }
-.mcp-environments { border:0; padding:0; }
-.mcp-environments legend { padding:0; margin-bottom:9px; }
 .mcp-expiry select { width:auto; padding:4px 6px; min-height:28px; }
 .mcp-modes { background:var(--bg2); }
 .mcp-status { font-size:12px; }
@@ -363,19 +316,11 @@ input:focus, textarea:focus { outline: none; }
 .mcp-access summary { font-weight:590; }
 .mcp-access details[open] summary { margin-bottom:8px; }
 .mcp-access summary small { font-weight:450; color:var(--fg-dim); margin-left:6px; }
-@media (prefers-reduced-motion:no-preference) {
-  .mcp-help { animation: show-agent var(--reveal); }
-}
-@keyframes show-agent { from { opacity:0; transform:translateX(12px); } }
-
-.agent-shade { position:fixed; inset:0; z-index:130; background:#231e1b28; }
-.mcp-help .mcp-config { border:0; }
 .mcp-config .btn { box-shadow:none; border:0; }
 .mcp-config .mcp-disclosure { justify-content:flex-start; }
-.mcp-help [data-unrestricted=true], .mcp-help [data-production=true] { color:var(--warn); font-weight:600; }
 .env-path { overflow-wrap:anywhere; margin-top:6px; }
 @supports ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))) {
-  .collection-popover, .history-popover, .request-actions-menu, .mcp-panel-header, .toast {
+  .collection-popover, .history-popover, .request-actions-menu, .toast {
     background:color-mix(in srgb,var(--bg) 90%,transparent);
     -webkit-backdrop-filter:saturate(155%) blur(26px);
     backdrop-filter:saturate(155%) blur(26px);
@@ -384,7 +329,7 @@ input:focus, textarea:focus { outline: none; }
   .mcp-panel-header { box-shadow:inset 0 1px var(--rim); }
 }
 @media (prefers-reduced-transparency:reduce) {
-  .collection-popover, .history-popover, .request-actions-menu, .mcp-panel-header, .toast {
+  .collection-popover, .history-popover, .request-actions-menu, .toast {
     background:var(--bg); -webkit-backdrop-filter:none; backdrop-filter:none;
   }
 }

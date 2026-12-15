@@ -132,7 +132,7 @@ pub(super) fn Commands(
         ("Import cURL", Command::Curl),
         ("Import OpenAPI", Command::OpenApi),
         ("Manage environments", Command::Environments),
-        ("Agent access (MCP)", Command::Agent),
+        ("Agent Access (MCP)", Command::Agent),
         ("Settings", Command::Settings),
     ] {
         if matches(name) {

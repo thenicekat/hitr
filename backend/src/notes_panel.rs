@@ -42,7 +42,6 @@ fn configure_on_main_thread(window: &tauri::WebviewWindow) -> Result<(), String>
             window.on_window_event(move |event| {
                 if matches!(event, tauri::WindowEvent::CloseRequested { .. }) {
                     // Restore Tauri's native class before it closes the window.
-                    // A later open_notes_workspace can create a fresh panel.
                     if let Ok(panel) = app.get_webview_panel(&label) {
                         panel.to_window();
                         app.remove_webview_panel(&label);

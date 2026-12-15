@@ -1,6 +1,6 @@
 # Your first few minutes with Hitr
 
-Click the floating icon and choose **Open APIs** in the welcome screen or **APIs** in the note header. Hitr saves the current note before switching.
+Click the floating icon and choose **Open APIs** in the welcome screen or **APIs** in the note header. Hitr saves the current note and hides the floating icon when the main window opens.
 
 ## Choose an appearance
 
@@ -10,7 +10,7 @@ Select the colored circle next to the layout buttons. Choose **System**, **Light
 
 The [Playground demo](../examples/README.md) runs a local MCP client against a public test API with a disposable profile. To use your own client, follow [agent setup](AGENT_ACCESS.md).
 
-An amber count on the floating icon means a request needs review. Click it to inspect the destination and body preview. You can also use the activity button in the note header or **Agent access → Activity** in the API workspace. **Approval required** asks before every call, including GET and HEAD. **Fully approved** skips review for every method. Either mode can expire on a timer or stay enabled until revoked.
+An amber count on **Agent Access & Environments** or the floating icon means a request needs review. Select it to inspect the destination and body preview. **Approval required** asks before every call, including GET and HEAD. **Fully approved** skips review for every method. Either mode can expire on a timer or stay enabled until revoked.
 
 ## Send a request
 
@@ -51,11 +51,11 @@ A draft containing unsaved literal credentials is not written to the workspace p
 
 Beside **New request**, use the terminal icon to import a cURL command or the document icon to import an OpenAPI file. cURL supports headers, query strings, JSON/text bodies, Basic authentication, and literal cookies. Unsupported options such as multipart uploads or proxy configuration produce an explicit error; Hitr does not silently drop them. The first newly imported request opens after import.
 
-The environment selector lets you change destinations and variables. The gear beside it opens the environment list, where you can create or edit environments. Editing does not change the environment selected for sending. The active environment stays visible while locked. Names containing a separate “prod”, “production” or “live” component appear in amber. This is a visual hint. Check the actual URL before sending. Variables use `{{name}}` references. Missing values are named in an error before anything is sent.
+The environment selector in **Requests** chooses the environment for sending. Use the **Environments** section in **Agent Access & Environments** to create environments, edit variables, or manage agent access. The gear beside the selector opens the same tab. Names containing a separate “prod”, “production” or “live” component appear in amber. Check the actual URL before sending. Variables use `{{name}}` references. Missing values are named in an error before anything is sent.
 
 ## Return to your work
 
-Select **Notes** to return to notes, tasks, and reminders. They keep their existing content and behavior. Your selected API request and environment are remembered for the collection. A public untitled draft is kept locally.
+Switch between **Requests** and **Notes** in the top bar. Hitr remembers your selected request and environment for the collection and keeps a public untitled draft locally.
 
 **History** is available before sending again. Each recorded response includes its original environment and time. Renaming a request changes its display name without breaking history.
 
@@ -63,7 +63,7 @@ Use a request's actions menu to copy cURL, duplicate it as a draft, or move it t
 
 ## Notes, tasks and reminders
 
-Click the floating icon to write, or drag it to move it. Use the checkbox button to make a task and **Remind** beside it to choose a time. Hitr must be running for the reminder glow to appear. A pending approval badge opens activity first. Choose **Notes** to return to due reminders.
+Open **Notes** in the top bar or click the floating icon when the main window is closed. Use the checkbox button to make a task and **Remind** beside it to choose a time. The note footer shows due reminders and takes you to the matching line. The floating icon also glows when a reminder is due.
 
 ## Links in notes
 

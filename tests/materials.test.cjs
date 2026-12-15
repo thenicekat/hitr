@@ -45,11 +45,13 @@ test('system follows live changes and explicit appearance takes precedence', asy
 });
 
 test('keyboard shortcut reopens a collapsed sidebar and focuses JSON search', t => {
-  const w=view(t,'<aside class="requests" hidden><button class="sidebar-toggle"></button></aside><header class="window-tools"><button class="sidebar-toggle"></button></header><button id="find-response"></button>');
+  const w=view(t,'<aside class="requests" hidden><button class="sidebar-toggle"></button></aside><header class="window-tools"><button class="sidebar-toggle"></button></header><div class="request-workspace"><button id="find-response"></button></div>');
   const clicks=[];
   w.document.addEventListener('click',e=>clicks.push(e.target.id||e.target.parentElement.className));
   w.eval(script('workspace/workspace.js'));
   for(const key of ['\\','f']) w.document.body.dispatchEvent(new w.KeyboardEvent('keydown',{key,bubbles:true,metaKey:true}));
+  w.document.querySelector('.request-workspace').hidden = true;
+  w.document.body.dispatchEvent(new w.KeyboardEvent('keydown',{key:'f',bubbles:true,metaKey:true}));
   assert.deepEqual(clicks,['window-tools','find-response']);
 });
 

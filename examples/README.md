@@ -18,9 +18,9 @@ node examples/demo.mjs
 The script starts Hitr with a temporary profile and a copy of the Playground collection. Your normal notebook, credentials and grants stay separate. Keep the demo window open and use only the sample data.
 
 1. Click the new floating icon, then **Open APIs** or **APIs**. Choose **Unlock credentials** and create a disposable password.
-2. Open **Agent access (MCP)** and enable MCP. Choose **Set access** beside **Playground**. Select **Approval required**, keep **In 5 minutes**, then choose **Grant access**.
+2. Open **Agent Access & Environments**, enable MCP, and choose **Set access** beside **Playground**. Select **Approval required**, keep **In 5 minutes**, then choose **Grant access**.
 3. Press Enter in the terminal. The script acts as an MCP client. Click the floating badge and choose **Allow once** for the GET to read a sample post.
-4. In the floating panel or **Agent access (MCP) → Activity**, review the POST and choose **Deny** to stop it or **Allow once** to send it. The terminal prints the outcome.
+4. In the floating panel or **Agent Access & Environments → Activity**, review the POST and choose **Deny** to stop it or **Allow once** to send it. The terminal prints the outcome.
 5. Quit the demo app with ⌘Q. The script removes its temporary profile on normal exit.
 
 The demo sends real HTTPS traffic to [JSONPlaceholder](https://jsonplaceholder.typicode.com/), which simulates writes. It needs no API token or AI account. A successful run normally returns 200 for the read and 201 for the approved write. If the build is elsewhere, pass its executable path as the first script argument.

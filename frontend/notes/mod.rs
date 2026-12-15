@@ -41,6 +41,16 @@ async fn inspect_notes(notes: &[crate::types::SavedNote]) -> Result<Vec<NoteOutl
 #[component]
 pub fn Notes() -> Element {
     let calls = crate::activity::use_activity();
+    rsx! { Notebook { calls, floating: true, visible: true } }
+}
+
+#[component]
+pub(super) fn Notebook(
+    calls: Signal<Vec<crate::types::AgentCall>>,
+    floating: bool,
+    visible: bool,
+    on_close_error: Option<EventHandler<String>>,
+) -> Element {
     let waiting = crate::activity::pending(&calls.read());
     let mut activity_open = use_signal(|| false);
     let mut vault_status = use_signal(|| None::<(bool, bool)>);
@@ -63,6 +73,7 @@ pub fn Notes() -> Element {
     let mut status = use_signal(|| "Loading…".to_string());
     let mut ready = use_signal(|| false);
     let mut busy = use_signal(|| false);
+    let mut leaving = use_signal(|| false);
     let mut onboarding_open = use_signal(|| false);
     let mut onboarding_pending = use_signal(|| false);
     let mut onboarding_step = use_signal(|| 0usize);
@@ -70,9 +81,7 @@ pub fn Notes() -> Element {
     let apply_book = use_callback(move |book: crate::types::NotesBook| {
         spawn(async move {
             onboarding_pending.set(!book.onboarding_complete);
-            if !book.onboarding_complete {
-                onboarding_open.set(true);
-            }
+            onboarding_open.set(!book.onboarding_complete);
             if let Some(warning) = book.warning {
                 window_error.set(Some(warning));
             }
@@ -151,11 +160,15 @@ pub fn Notes() -> Element {
     });
 
     let leave_note = use_callback(move |open_apis: bool| {
-        if *busy.peek() {
+        if *leaving.peek() || (floating && *busy.peek()) {
             return;
         }
-        busy.set(true);
+        leaving.set(true);
         spawn(async move {
+            while *busy.peek() {
+                gloo_timers::future::TimeoutFuture::new(25).await;
+            }
+            busy.set(true);
             let result = async {
                 while ready() && text() != saved() {
                     let value = text();
@@ -165,22 +178,30 @@ pub fn Notes() -> Element {
                     saved.set(value);
                     status.set("Saved".into());
                 }
-                if open_apis {
-                    api::open_api_workspace()
-                        .await
-                        .map_err(|e| format!("Couldn't open APIs: {e}"))?;
+                if !floating {
+                    return api::close_workspace().await;
                 }
                 api::resize_notes(false).await?;
                 expanded.set(false);
                 activity_open.set(false);
                 settings.set(false);
+                if open_apis {
+                    api::open_api_workspace()
+                        .await
+                        .map_err(|e| format!("Couldn't open APIs: {e}"))?;
+                }
                 Ok::<(), String>(())
             }
             .await;
             if let Err(error) = result {
-                window_error.set(Some(error));
+                if let Some(report) = on_close_error {
+                    report.call(error);
+                } else {
+                    window_error.set(Some(error));
+                }
             }
             busy.set(false);
+            leaving.set(false);
         });
     });
 
@@ -245,9 +266,18 @@ pub fn Notes() -> Element {
         });
     });
 
-    // Native navigation can expand this window, including before the editor
-    // mounts. Read its real size so there is no one-shot event to miss.
     use_hook(move || {
+        if !floating {
+            spawn(async move {
+                let mut events = document::eval(
+                    "await window.__TAURI__.window.getCurrentWindow().onCloseRequested(event=>{event.preventDefault();dioxus.send(true);}); await new Promise(() => {});",
+                );
+                while events.recv::<bool>().await.is_ok() {
+                    leave_note.call(false);
+                }
+            });
+            return;
+        }
         spawn(async move {
             let mut events = document::eval(
                 "await window.__TAURI__.event.listen('vault-locked',()=>dioxus.send(true)); await window.__TAURI__.event.listen('vault-unlocked',()=>dioxus.send(true)); dioxus.send(true); await new Promise(()=>{});",
@@ -270,12 +300,26 @@ pub fn Notes() -> Element {
                 expanded.set(value);
             }
         });
+        spawn(async move {
+            let mut events = document::eval(
+                "await window.__TAURI__.event.listen('floating-notes-shown',()=>dioxus.send(true)); await new Promise(() => {});",
+            );
+            while events.recv::<bool>().await.is_ok() {
+                ready.set(false);
+                match api::load_notes().await {
+                    Ok(book) => apply_book.call(book),
+                    Err(error) => status.set(error),
+                }
+            }
+        });
     });
 
     use_hook(move || {
-        document::eval(include_str!("../../assets/shared/theme.js"));
-        document::eval(include_str!("../../assets/shared/dialogs.js"));
-        document::eval(include_str!("../../assets/notes/notes-drag.js"));
+        if floating {
+            document::eval(include_str!("../../assets/shared/theme.js"));
+            document::eval(include_str!("../../assets/shared/dialogs.js"));
+            document::eval(include_str!("../../assets/notes/notes-drag.js"));
+        }
         spawn(async move {
             loop {
                 gloo_timers::future::TimeoutFuture::new(1000).await;
@@ -299,9 +343,10 @@ pub fn Notes() -> Element {
 
     use_effect(move || {
         let theme = preferences().appearance();
-        if let Some(root) = web_sys::window()
-            .and_then(|w| w.document())
-            .and_then(|d| d.document_element())
+        if floating
+            && let Some(root) = web_sys::window()
+                .and_then(|w| w.document())
+                .and_then(|d| d.document_element())
         {
             let _ = root.set_attribute("data-appearance", theme);
             let _ = root.set_attribute("data-tint", &format!("{:?}", preferences.read().tint));
@@ -361,10 +406,12 @@ pub fn Notes() -> Element {
     let footer_due = first_due.clone();
 
     rsx! {
-        link { rel: "stylesheet", href: THEME }
+        if floating {
+            link { rel: "stylesheet", href: THEME }
+            link { rel: "stylesheet", href: crate::activity::CSS }
+        }
         link { rel: "stylesheet", href: CSS }
-        link { rel: "stylesheet", href: crate::activity::CSS }
-        if !expanded() {
+        if floating && !expanded() {
             div { class: "bubble-wrap",
                 button {
                     class: if due_count > 0 { "bubble is-due" } else { "bubble" },
@@ -390,7 +437,7 @@ pub fn Notes() -> Element {
             }
         } else {
             section { class: "pad",
-                if activity_open() {
+                if floating && activity_open() {
                     header { class: "pad-header", "data-tauri-drag-region": "",
                         button { class: "open-apis", onclick: move |_| activity_open.set(false), "‹ Notes" }
                         strong { class: "activity-title", "Agent activity" }
@@ -425,6 +472,7 @@ pub fn Notes() -> Element {
                         step: onboarding_step,
                         busy: busy(),
                         error: window_error(),
+                        floating,
                         on_finish: move |_| finish_tour.call(()),
                         on_apis: move |_| leave_note.call(true),
                         on_collapse: move |_| leave_note.call(false),
@@ -457,34 +505,36 @@ pub fn Notes() -> Element {
                             },
                             "+"
                         }
-                        button {
-                            class: "open-apis",
-                            title: "Open APIs",
-                            aria_label: "Open APIs",
-                            disabled: busy(),
-                            onclick: move |_| leave_note.call(true),
-                            svg {
-                                width: "15",
-                                height: "15",
-                                view_box: "0 0 24 24",
-                                fill: "none",
-                                stroke: "currentColor",
-                                stroke_width: "1.6",
-                                stroke_linecap: "round",
-                                stroke_linejoin: "round",
-                                "aria-hidden": "true",
-                                path { d: "m8 7-5 5 5 5m8-10 5 5-5 5m-3-14-2 18" }
+                        if floating {
+                            button {
+                                class: "open-apis",
+                                title: "Open APIs",
+                                aria_label: "Open APIs",
+                                disabled: busy(),
+                                onclick: move |_| leave_note.call(true),
+                                svg {
+                                    width: "15",
+                                    height: "15",
+                                    view_box: "0 0 24 24",
+                                    fill: "none",
+                                    stroke: "currentColor",
+                                    stroke_width: "1.6",
+                                    stroke_linecap: "round",
+                                    stroke_linejoin: "round",
+                                    "aria-hidden": "true",
+                                    path { d: "m8 7-5 5 5 5m8-10 5 5-5 5m-3-14-2 18" }
+                                }
+                                span { "APIs" }
                             }
-                            span { "APIs" }
-                        }
-                        button {
-                            class: "activity-toggle",
-                            title: "Agent activity",
-                            aria_label: format!("Agent activity, {waiting} waiting"),
-                            "data-waiting": waiting,
-                            onclick: move |_| { settings.set(false); activity_open.set(true); },
-                            svg { width: "16", height: "16", view_box: "0 0 24 24", stroke: "currentColor", fill: "none", stroke_width: "1.8", stroke_linejoin: "round",
-                                path { d: "M1 12h5l4-9 4 18 4-9h5" }
+                            button {
+                                class: "activity-toggle",
+                                title: "Agent activity",
+                                aria_label: format!("Agent activity, {waiting} waiting"),
+                                "data-waiting": waiting,
+                                onclick: move |_| { settings.set(false); activity_open.set(true); },
+                                svg { width: "16", height: "16", view_box: "0 0 24 24", stroke: "currentColor", fill: "none", stroke_width: "1.8", stroke_linejoin: "round",
+                                    path { d: "M1 12h5l4-9 4 18 4-9h5" }
+                                }
                             }
                         }
                         button {
@@ -495,13 +545,15 @@ pub fn Notes() -> Element {
                             onclick: move |_| settings.set(!settings()),
                             "···"
                         }
-                        button {
-                            class: "close",
-                            title: "Save and collapse",
-                            aria_label: "Save and collapse",
-                            disabled: busy(),
-                            onclick: move |_| leave_note.call(false),
-                            "×"
+                        if floating {
+                            button {
+                                class: "close",
+                                title: "Save and collapse",
+                                aria_label: "Save and collapse",
+                                disabled: busy(),
+                                onclick: move |_| leave_note.call(false),
+                                "×"
+                            }
                         }
                     }
                     if let Some(message) = window_error() {
@@ -515,7 +567,7 @@ pub fn Notes() -> Element {
                             }
                         }
                     }
-                    if settings() {
+                    if settings() && visible {
                         div { class: "preferences", role:"dialog",aria_label:"Note preferences",
                             div { class: "preferences-title", "Preferences" }
                             label {
@@ -550,13 +602,15 @@ pub fn Notes() -> Element {
                                     option { value: "19", "Extra large" }
                                 }
                             }
-                            label {
-                                "Stay on top"
-                                input {
-                                    r#type: "checkbox",
-                                    checked: preferences().always_on_top,
-                                    disabled: !preferences_ready() || preferences_busy(),
-                                    onchange: move |e| preferences.write().always_on_top = e.checked(),
+                            if floating {
+                                label {
+                                    "Stay on top"
+                                    input {
+                                        r#type: "checkbox",
+                                        checked: preferences().always_on_top,
+                                        disabled: !preferences_ready() || preferences_busy(),
+                                        onchange: move |e| preferences.write().always_on_top = e.checked(),
+                                    }
                                 }
                             }
                             div { class: "preferences-actions",

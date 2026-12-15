@@ -56,7 +56,7 @@ pub(super) fn action_score(name: &str, query: &str) -> Option<usize> {
         "Import OpenAPI" => "swagger yaml json spec",
         "Manage environments" => "env variables",
         "Settings" => "preferences appearance theme tint",
-        "Agent access (MCP)" => "permissions approvals",
+        "Agent Access (MCP)" => "permissions approvals",
         _ => "",
     };
     score(&name.to_lowercase(), query, "", aliases)

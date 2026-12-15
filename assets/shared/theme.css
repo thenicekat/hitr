@@ -135,7 +135,7 @@
 .glyph { height: 17px; width: 17px; flex: none; pointer-events: none; }
 ::selection { background: color-mix(in srgb,var(--accent) 22%,transparent); }
 input[type=checkbox] { accent-color: var(--accent); }
-:is(.modal, .collection-popover, .request-actions-menu, .history-popover, .mcp-help,
+:is(.modal, .collection-popover, .request-actions-menu, .history-popover,
     .toast, .preferences, .reminder-popover) {
   box-shadow: var(--panel-shadow);
   overscroll-behavior: contain;
@@ -153,7 +153,7 @@ input[type=checkbox] { accent-color: var(--accent); }
   }
   :is(.modal, .collection-popover, .request-actions-menu, .history-popover, .preferences,
       .reminder-popover, .note-deleted, .toast, .onboarding-example) { animation: reveal-surface var(--reveal); }
-  :is(.pad, .request-workspace, .modal, .mcp-help, .pad-header, .response-body, .payload, .appearance button) {
+  :is(.pad, .request-workspace, .modal, .pad-header, .response-body, .payload, .appearance button) {
     transition: background-color var(--reveal), color var(--reveal), box-shadow var(--reveal);
   }
 }

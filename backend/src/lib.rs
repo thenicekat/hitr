@@ -224,7 +224,7 @@ fn set_mcp_allow_json_body(
     {
         let active_root = state.root.lock().unwrap();
         if root.is_empty() || active_root.to_string_lossy() != root {
-            return Err("Collection changed. Reopen the MCP panel and try again.".into());
+            return Err("Collection changed. Try again in Agent Access.".into());
         }
         state.mcp_access.set_allow_json_body(&root, enabled)
     }
@@ -1170,22 +1170,19 @@ async fn open_api_workspace(app: AppHandle) -> Result<(), String> {
     let window = workspace_window(&app, "main")?;
     window.show().map_err(|e| e.to_string())?;
     window.unminimize().map_err(|e| e.to_string())?;
-    window.set_focus().map_err(|e| e.to_string())
+    window.set_focus().map_err(|e| e.to_string())?;
+    if let Some(notes) = app.get_webview_window("notes") {
+        notes.hide().map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 #[tauri::command]
-async fn open_notes_workspace(app: AppHandle) -> Result<(), String> {
-    let notes = workspace_window(&app, "notes")?;
-    configure_notes_window(&notes)?;
-    resize_notes(notes.clone(), true)?;
-    notes.show().map_err(|e| e.to_string())?;
-    notes.unminimize().map_err(|e| e.to_string())?;
-    notes.set_focus().map_err(|e| e.to_string())?;
-    // Hiding keeps the selected request, response, and edits available on return.
-    if let Some(apis) = app.get_webview_window("main") {
-        apis.hide().map_err(|e| e.to_string())?;
+fn close_workspace(window: tauri::WebviewWindow) -> Result<(), String> {
+    if window.label() != "main" {
+        return Err("Only the main window can be closed from the workspace".into());
     }
-    Ok(())
+    window.destroy().map_err(|error| error.to_string())
 }
 
 #[tauri::command]
@@ -1204,6 +1201,16 @@ pub fn run() {
         .manage(notes_window::NotesPlacement::default())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
+        .on_window_event(|window, event| {
+            if window.label() != "main" || !matches!(event, tauri::WindowEvent::Destroyed) {
+                return;
+            }
+            if let Some(notes) = window.app_handle().get_webview_window("notes") {
+                // Reload the notebook before the floating editor can reuse its cached copy.
+                let _ = notes.emit_to("notes", "floating-notes-shown", ());
+                let _ = notes.show();
+            }
+        })
         .setup(move |app| {
             #[cfg(target_os = "macos")]
             app.handle().plugin(tauri_nspanel::init())?;
@@ -1305,7 +1312,7 @@ pub fn run() {
             notes_store::dismiss_deleted_note,
             resize_notes,
             open_api_workspace,
-            open_notes_workspace,
+            close_workspace,
             notes_drag_origin,
             move_notes,
             get_root,

@@ -1,34 +1,185 @@
+use super::agent_access::McpSettings;
 use crate::api;
-use crate::types::{Env, EnvVar};
+use crate::types::{Env, EnvVar, McpMode, McpStatus};
 use dioxus::prelude::*;
 
 #[component]
 pub(super) fn EnvironmentManager(
     envs: Vec<Env>,
     active: Option<String>,
+    vault_locked: bool,
+    on_unlock: EventHandler<()>,
     on_edit: EventHandler<Env>,
     on_new: EventHandler<()>,
-    on_close: EventHandler<()>,
 ) -> Element {
+    let mut settings = use_context::<McpSettings>();
+    let mut editing = use_signal(|| None::<String>);
+    let mut mode = use_signal(|| McpMode::ApprovalRequired);
+    let mut minutes = use_signal(|| Some(5_u64));
+    let result = settings.status.read();
+    let help = result
+        .as_ref()
+        .and_then(|result| result.as_ref().ok())
+        .and_then(Option::as_ref)
+        .filter(|help| !matches!(help.status, McpStatus::Unsupported));
+    let access_error = help.and_then(|help| help.allowed_envs_error.as_deref());
+
     rsx! {
-        div { class: "modal-bg", div { class: "modal environment-manager", role: "dialog", aria_modal: "true", aria_label: "Manage environments",
-            h3 { "Environments" }
-            p { class: "muted", "Editing an environment does not switch the active one." }
-            div { class: "environment-manager-list",
-                if envs.is_empty() { p { class: "list-empty", "No environments yet. You can send a complete URL without one." } }
-                for env in envs {
-                    div { class: "environment-manager-row",
-                        div { strong { "data-production":"{super::is_production(&env.name)}","{env.name}" } small { "{env.variables.len()} variables" } }
-                        if active.as_ref() == Some(&env.name) { span { class: "environment-active", "Current" } }
-                        button { class: "btn", aria_label: "Edit {env.name}", onclick: { let env = env.clone(); move |_| on_edit.call(env.clone()) }, "Edit" }
+        section {
+            class: "environment-section",
+            aria_labelledby: "workspace-environments-title",
+            header { class: "management-header",
+                h2 { id: "workspace-environments-title", tabindex: "-1", "Environments" }
+                if !vault_locked {
+                    button { class: "btn small primary", onclick: move |_| on_new.call(()), "New environment" }
+                }
+            }
+            if vault_locked {
+                p { class: "muted", "Unlock the vault to edit variables and manage agent access." }
+                button { class: "btn small", onclick: move |_| on_unlock.call(()), "Unlock vault" }
+            } else if envs.is_empty() {
+                p { class: "muted", "No environments in this collection." }
+            } else {
+                if let Some(error) = access_error {
+                    p { class: "mcp-error", role: "alert", "MCP requests are blocked because environment restrictions could not be loaded: {error}" }
+                } else if matches!(*result, Some(Err(_))) {
+                    p { class: "mcp-error", role: "alert", "Couldn’t load agent access." }
+                    button { class: "btn small ghost", onclick: move |_| settings.status.restart(), "Retry" }
+                } else if help.is_some_and(|help| !help.enabled) {
+                    p { class: "mcp-hint", "Enable MCP above to use environment grants." }
+                }
+                div { class: "environment-list",
+                    for env in envs {
+                        {
+                            let name = env.name.clone();
+                            let path = env.path.clone();
+                            let grant = help.and_then(|help| help.allowed_envs.get(&path)).copied();
+                            let open = editing.read().as_ref() == Some(&path);
+                            let edit_path = path.clone();
+                            let revoke_path = path.clone();
+                            let can_set_access = help.is_some() && access_error.is_none();
+                            let saving = (settings.saving)();
+                            rsx! {
+                                div { key: "{path}", class: "environment-row",
+                                    div { class: "environment-heading",
+                                        div { class: "environment-name",
+                                            strong { "data-production": super::is_production(&name), "{name}" }
+                                            div { class: "environment-meta",
+                                                "{env.variables.len()} variables"
+                                                if active.as_ref() == Some(&name) { span { "Current" } }
+                                            }
+                                        }
+                                        div { class: "environment-actions",
+                                            button {
+                                                class: "btn small",
+                                                aria_label: "Edit variables for {name}",
+                                                onclick: move |_| on_edit.call(env.clone()),
+                                                "Edit variables"
+                                            }
+                                            if can_set_access {
+                                                button {
+                                                    class: "btn small ghost",
+                                                    disabled: saving,
+                                                    aria_expanded: open,
+                                                    aria_label: if open { format!("Cancel access changes for {name}") } else if grant.is_some() { format!("Edit access for {name}") } else { format!("Set access for {name}") },
+                                                    onclick: move |_| {
+                                                        settings.error.set(None);
+                                                        if open {
+                                                            editing.set(None);
+                                                        } else {
+                                                            mode.set(grant.map_or(McpMode::ApprovalRequired, |grant| grant.mode));
+                                                            minutes.set(if grant.is_some_and(|grant| grant.seconds_left.is_none()) { None } else { Some(5) });
+                                                            editing.set(Some(edit_path.clone()));
+                                                        }
+                                                    },
+                                                    if open { "Cancel" } else if grant.is_some() { "Edit access" } else { "Set access" }
+                                                }
+                                                if grant.is_some() {
+                                                    button {
+                                                        class: "btn small ghost",
+                                                        disabled: saving,
+                                                        aria_label: "Revoke access for {name}",
+                                                        onclick: move |_| settings.save(
+                                                            api::set_mcp_env_access(revoke_path.clone(), None, None),
+                                                            move || editing.set(None),
+                                                        ),
+                                                        "Revoke"
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    if let Some(grant) = grant {
+                                        div { class: "mcp-env-summary", "data-unrestricted": grant.mode == McpMode::FullyApproved,
+                                            "{grant.mode.label()} · "
+                                            if let Some(left) = grant.seconds_left {
+                                                "{left / 60}m {left % 60}s left"
+                                            } else {
+                                                "Until revoked"
+                                            }
+                                        }
+                                    }
+                                    if open && can_set_access {
+                                        fieldset { class: "environment-access-form", disabled: saving,
+                                            legend { "Agent access for {name}" }
+                                            div { class: "mcp-modes", role: "group", aria_label: "Approval mode",
+                                                for option in [McpMode::ApprovalRequired, McpMode::FullyApproved] {
+                                                    button {
+                                                        r#type: "button", aria_pressed: mode() == option,
+                                                        onclick: move |_| mode.set(option),
+                                                        "{option.label()}"
+                                                    }
+                                                }
+                                            }
+                                            p { class: "mcp-hint", "data-unrestricted": mode() == McpMode::FullyApproved,
+                                                if mode() == McpMode::ApprovalRequired {
+                                                    "Review every request, including GET and HEAD. Unanswered requests expire after 60 seconds."
+                                                } else {
+                                                    "All local clients can run saved requests without asking, including writes and deletes."
+                                                }
+                                            }
+                                            div { class: "mcp-expiry",
+                                                label { r#for: "mcp-expiry", "Expires" }
+                                                select {
+                                                    id: "mcp-expiry",
+                                                    value: minutes().map_or_else(|| "never".to_owned(), |n| n.to_string()),
+                                                    onchange: move |event| match event.value().as_str() {
+                                                        "never" => minutes.set(None),
+                                                        value => if let Ok(n) = value.parse() { minutes.set(Some(n)); },
+                                                    },
+                                                    option { value: "5", "In 5 minutes" }
+                                                    option { value: "10", "In 10 minutes" }
+                                                    option { value: "30", "In 30 minutes" }
+                                                    option { value: "60", "In 1 hour" }
+                                                    option { value: "never", "Until revoked" }
+                                                }
+                                                button {
+                                                    class: "btn small primary",
+                                                    onclick: move |_| settings.save(
+                                                        api::set_mcp_env_access(path.clone(), Some(mode()), minutes()),
+                                                        move || editing.set(None),
+                                                    ),
+                                                    if grant.is_some() { "Save access" } else { "Grant access" }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
-            div { class: "modal-actions",
-                button { class: "btn", onclick: move |_| on_new.call(()), "New environment" }
-                button { class: "btn primary", onclick: move |_| on_close.call(()), "Done" }
-            }
-        } }
+        }
+    }
+}
+
+impl McpMode {
+    fn label(self) -> &'static str {
+        match self {
+            Self::FullyApproved => "Fully approved",
+            Self::ApprovalRequired => "Approval required",
+        }
     }
 }
 

@@ -37,3 +37,26 @@ test('request tabs wrap, activate on focus movement and preserve editor shortcut
   assert.equal(press('Home'), true);
   assert.deepEqual(activations, [3, 0, 3, 0]);
 });
+
+test('workspace tabs activate independently of the request editor tabs', t => {
+  const dom = new JSDOM(`
+    <div class="workspace-tabs" role="tablist">
+      <button role="tab">Requests</button>
+      <button role="tab">Agent Access &amp; Environments</button>
+      <button role="tab">Notes</button>
+    </div>
+    <div class="req-tabs" role="tablist"><button role="tab">Body</button></div>
+  `, { runScripts: 'outside-only' });
+  const { window } = dom;
+  t.after(() => window.close());
+  const { document } = window;
+  window.eval(readFileSync(join(__dirname, '../assets/workspace/workspace.js'), 'utf8'));
+
+  const activations = [];
+  document.addEventListener('click', event => activations.push(event.target.textContent));
+  document.querySelector('.workspace-tabs button').focus();
+  for (const key of ['ArrowRight', 'End', 'ArrowRight']) {
+    document.activeElement.dispatchEvent(new window.KeyboardEvent('keydown', { key, bubbles: true }));
+  }
+  assert.deepEqual(activations, ['Agent Access & Environments', 'Notes', 'Requests']);
+});

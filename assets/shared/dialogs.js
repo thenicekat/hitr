@@ -1,6 +1,6 @@
 // One focus stack per web view. The vault can open over imports or activity.
 (() => {
-  const selector = '.modal-bg .modal, .mcp-help, .preferences';
+  const selector = '.modal-bg .modal, .preferences';
   const stack = [];
   const controls = dialog => [...dialog.querySelectorAll('button, input, select, textarea, summary, [tabindex]')]
     .filter(el => el.tabIndex >= 0 && !el.matches(':disabled') && el.getClientRects().length);
@@ -16,8 +16,7 @@
     if (event.key === 'Escape') {
       // Commands handles Escape one level at a time, including its Actions panel.
       if (dialog.matches('.commands')) return;
-      const close = dialog.querySelector('.mcp-close') ||
-        (dialog.matches('.preferences') && document.querySelector('.settings-button')) ||
+      const close = (dialog.matches('.preferences') && document.querySelector('.settings-button')) ||
         [...dialog.querySelectorAll('button')].find(el => /^(cancel|done)$/i.test(el.textContent.trim()));
       if (close && !close.disabled) {
         event.preventDefault();
@@ -56,7 +55,7 @@
       });
       queueMicrotask(() => {
         if (stack.at(-1)?.dialog !== dialog) return;
-        (dialog.querySelector('[autofocus],.mcp-close') || controls(dialog)[0])?.focus({preventScroll:true});
+        (dialog.querySelector('[autofocus]') || controls(dialog)[0])?.focus({preventScroll:true});
       });
     }
   };

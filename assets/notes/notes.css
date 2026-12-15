@@ -73,17 +73,17 @@ footer { display: flex; align-items: center; justify-content: space-between; fle
 
 .workspace-error { display: flex; flex: none; align-items: start; gap: 8px; padding: 10px 15px; color: var(--danger); font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; }
 .workspace-error button { margin-left: auto; border: 0; background: transparent; color: inherit; }
-.modal-bg { position: absolute; inset: 0; z-index: 10; display: flex; align-items: center; justify-content: center; padding: 16px; background: #0009; }
-.modal { width: 100%; max-height: 100%; overflow: auto; padding: 20px; border: 1px solid var(--border); border-radius: var(--panel-radius); background: var(--bg2); font-size: 13px; }
-.modal h3 { margin: 0 0 12px; font-size: 16px; }
-.modal .muted { color: var(--fg-mute); line-height: 1.4; }
-.modal label { display: block; margin: 12px 0 4px; color: var(--fg-dim); }
-.modal input { width: 100%; padding: 7px 8px; border: 1px solid var(--border); border-radius: 4px; background: var(--bg); color: var(--fg); font: inherit; }
-.modal .error { margin-top: 8px; color: var(--danger); }
-.modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
-.modal-actions button { padding: 6px 12px; border: 1px solid var(--border); border-radius: var(--control-radius); background: var(--bg); color: var(--fg); }
-.modal-actions .primary { background: var(--accent); color: var(--on-accent); }
-.modal-actions button:disabled { opacity: .5; }
+.pad .modal-bg { position: absolute; inset: 0; z-index: 10; display: flex; align-items: center; justify-content: center; padding: 16px; background: #0009; }
+.pad .modal { width: 100%; max-height: 100%; overflow: auto; padding: 20px; border: 1px solid var(--border); border-radius: var(--panel-radius); background: var(--bg2); font-size: 13px; }
+.pad .modal h3 { margin: 0 0 12px; font-size: 16px; }
+.pad .modal .muted { color: var(--fg-mute); line-height: 1.4; }
+.pad .modal label { display: block; margin: 12px 0 4px; color: var(--fg-dim); }
+.pad .modal input { width: 100%; padding: 7px 8px; border: 1px solid var(--border); border-radius: 4px; background: var(--bg); color: var(--fg); font: inherit; }
+.pad .modal .error { margin-top: 8px; color: var(--danger); }
+.pad .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+.pad .modal-actions button { padding: 6px 12px; border: 1px solid var(--border); border-radius: var(--control-radius); background: var(--bg); color: var(--fg); }
+.pad .modal-actions .primary { background: var(--accent); color: var(--on-accent); }
+.pad .modal-actions button:disabled { opacity: .5; }
 
 /* A due reminder lights the whole floating icon. No flashing or sound. */
 .bubble.is-due { background: #f2d47b; border-color: #e5c365; color: #483a18; box-shadow: 0 0 8px 4px #efcd6c66, inset 0 0 12px #fff3c2; }
@@ -207,3 +207,13 @@ footer { display: flex; align-items: center; justify-content: space-between; fle
 .preferences .tint-name { display:none; }
 .preferences .swatch { height:26px; width:26px; }
 .preferences .tint-picker { margin:0 -3px 14px; }
+
+/* The full notebook uses the workspace frame and keeps long notes readable. */
+.notes-workspace .pad { height:100%; margin:0; border:0; border-radius:inherit; box-shadow:none; animation:none; }
+.notes-workspace .pad-header { height:52px; padding-inline:24px; border-bottom:1px solid var(--border); cursor:default; }
+.notes-workspace .note-switcher { flex:0 1 320px; }
+.notes-workspace .settings-button { margin-left:auto; }
+.notes-workspace .format-toolbar { justify-content:flex-start; gap:5px; margin-inline:24px; }
+.notes-workspace .note-editor { padding-inline:max(24px,calc((100% - 46rem)/2)); }
+.notes-workspace .preferences { top:54px; right:24px; }
+.notes-workspace .reminder-popover { width:min(360px,calc(100% - 32px)); left:auto; right:18px; }

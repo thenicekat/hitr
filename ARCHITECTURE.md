@@ -26,7 +26,7 @@ Reduced transparency uses a solid frame and reduced motion disables transitions.
 
 ## Notes and reminders
 
-The floating window is `frontend/notes/mod.rs`. A note is still rich-text HTML, with
+The Notes tab and floating window share `frontend/notes/mod.rs`. A note is rich-text HTML, with
 stable `data-task-id` attributes on actionable blocks and optional
 `data-done` / `data-remind-at` attributes. There is no separate task database:
 editing or deleting the line also edits or deletes its reminder.
@@ -128,12 +128,11 @@ hitr/
 3. `App::use_hook` fires once, including while its window is hidden:
    - `install_input_attrs()` — installs a `MutationObserver` that stamps `autocapitalize=off` on every input as it mounts
    - `load_all()` loads the collection, restores the selected request/environment and safe draft from local preferences, and checks credential status
-4. Opening APIs from the note saves pending edits, shows/focuses the API window, and collapses the note to its icon. Save failures leave the draft open.
-5. Public API interaction is available while the vault is locked. Unlock is an optional dialog opened from the API toolbar or after a save requiring credentials. The **Notes** toolbar action expands/focuses notes and hides APIs, preserving API state. Both navigation commands recreate their window if it was closed. The floating notes icon remains the launch surface.
+4. Opening APIs from the floating note saves pending edits, collapses and hides the floating window, and shows the main window. Closing the main window brings back the floating icon and refreshes its notebook.
+5. The main window keeps the request editor and notebook mounted across tab switches. Agent settings, activity, environment variables, and MCP grants share **Agent Access & Environments**. Public API interaction is available while the vault is locked.
 
-The notes component observes the WebView's actual viewport size to synchronize
-its expanded state. A native request to open notes therefore works even if it
-arrives before the frontend mounts; it does not rely on a one-time event.
+The floating notebook observes its WebView size to synchronize the expanded editor.
+The main notebook saves pending changes before allowing the native window to close.
 
 ## Data flow — firing a request
 
@@ -216,7 +215,7 @@ Not implemented: `-F/--form` (multipart), `-b/--cookie`, `-u/--user` (silently d
 
 ## Adding a new UI feature
 
-The API workspace lives in `frontend/app/mod.rs`. Signals live at the top of `App()`. Modals are their own `#[component]`s with an `on_close: EventHandler<()>` prop that reloads the collection. The floating workspace lives in `frontend/notes/mod.rs`; note editing and inline reminder controls live in `assets/notes/note-editor.js`.
+The main workspace lives in `frontend/app/mod.rs`. Signals live at the top of `App()`. Modals are their own `#[component]`s with an `on_close: EventHandler<()>` prop that reloads the collection. Both notebook surfaces use `frontend/notes/mod.rs` and the editor script in `assets/notes/note-editor.js`.
 
 For anything performance-sensitive (long lists), extract into a component with `PartialEq`-cheap props (Signals, primitives) so Dioxus can prop-eq skip re-renders.
 

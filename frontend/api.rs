@@ -400,8 +400,8 @@ pub async fn open_api_workspace() -> Result<(), String> {
     call_unit("open_api_workspace", Empty {}).await
 }
 
-pub async fn open_notes_workspace() -> Result<(), String> {
-    call_unit("open_notes_workspace", Empty {}).await
+pub async fn close_workspace() -> Result<(), String> {
+    call_unit("close_workspace", Empty {}).await
 }
 
 pub async fn collection_preferences() -> Result<CollectionPreferences, String> {

@@ -5,7 +5,7 @@
     const divider=document.getElementById('response-divider');
     if(divider && !seen.has(divider)) {
       seen.add(divider);
-      const panel=divider.closest('main');
+      const panel=divider.closest('.request-workspace');
       const editor=panel.querySelector('.req-editor');
       // Read the rendered layout so resizing follows the narrow-window fallback.
       const sideBySide=()=>getComputedStyle(divider).cursor==='col-resize';
@@ -103,10 +103,11 @@
     if (owner) owner.open = false;
   });
   document.addEventListener('keydown', e => {
-    if (e.key === 'Escape' && !document.querySelector('.modal-bg, .mcp-help')) dismiss(null,true);
-    if ((e.metaKey || e.ctrlKey) && !document.querySelector('.modal-bg, .mcp-help')) {
+    if (e.key === 'Escape' && !document.querySelector('.modal-bg')) dismiss(null,true);
+    if ((e.metaKey || e.ctrlKey) && !document.querySelector('.modal-bg')) {
       if (e.key === '\\') { e.preventDefault(); document.querySelector('.window-tools .sidebar-toggle, .requests:not([hidden]) .sidebar-toggle')?.click(); }
       if (e.key.toLowerCase() === 'f') {
+        if (document.querySelector('.request-workspace[hidden]')) return;
         const find = document.getElementById('find-response');
         if (!find) return;
         e.preventDefault();
@@ -147,7 +148,7 @@
   document.addEventListener('keydown',event=>{
     if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key) &&
         !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey &&
-        event.target.matches('.req-tabs [role="tab"]')) {
+        event.target.matches(':is(.workspace-tabs, .req-tabs) > [role="tab"]')) {
       const tabs = [...event.target.parentElement.querySelectorAll('[role="tab"]')];
       const index = tabs.indexOf(event.target);
       const next = {

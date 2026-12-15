@@ -7,6 +7,7 @@ pub fn Onboarding(
     mut step: Signal<usize>,
     busy: bool,
     error: Option<String>,
+    floating: bool,
     on_finish: EventHandler<()>,
     on_apis: EventHandler<()>,
     on_collapse: EventHandler<()>,
@@ -20,13 +21,21 @@ pub fn Onboarding(
             "Start with a thought",
             "Write freely. Use the checkbox in the toolbar to turn any line into something you can finish.",
         ),
-        1 => (
+        1 if floating => (
             "A quiet way to return",
             "Set a reminder beside a task. When it’s due, the whole floating icon glows. Click it to return to that line.",
         ),
-        _ => (
+        1 => (
+            "A quiet way to return",
+            "Set a reminder beside a task. When it’s due, select the reminder in the note footer to return to that line.",
+        ),
+        _ if floating => (
             "Keep it within reach",
             "Close your note to the floating icon. Click to reopen it, or drag it wherever you work.",
+        ),
+        _ => (
+            "Switch workspaces",
+            "Use the top bar to move between Notes and Requests. Your notes save as you type.",
         ),
     };
 
@@ -43,14 +52,16 @@ pub fn Onboarding(
             header { class: "onboarding-header", "data-tauri-drag-region": "",
                 span { class: "note-icon", aria_hidden: "true" }
                 span { "Welcome to Hitr" }
-                button { class: "onboarding-preview-button", disabled: busy, onclick: move |_| on_apis.call(()), "Open APIs" }
-                button {
-                    class: "close",
-                    title: "Collapse to the floating icon",
-                    aria_label: "Collapse walkthrough",
-                    disabled: busy,
-                    onclick: move |_| on_collapse.call(()),
-                    "×"
+                if floating {
+                    button { class: "onboarding-preview-button", disabled: busy, onclick: move |_| on_apis.call(()), "Open APIs" }
+                    button {
+                        class: "close",
+                        title: "Collapse to the floating icon",
+                        aria_label: "Collapse walkthrough",
+                        disabled: busy,
+                        onclick: move |_| on_collapse.call(()),
+                        "×"
+                    }
                 }
             }
             div { class: "onboarding-content",
@@ -87,7 +98,7 @@ pub fn Onboarding(
                         if checked() { "One thing done. The context stays with it." }
                         else { "Try the checkbox. This is just an example." }
                     }
-                } else if current == 1 {
+                } else if current == 1 && floating {
                     div { class: "onboarding-example onboarding-reminder",
                         div { class: "onboarding-reminder-line",
                             span { "Send the draft" }
@@ -109,7 +120,14 @@ pub fn Onboarding(
                         }
                     }
                     p { class: "onboarding-hint", "Keep Hitr running to see reminder glows." }
-                } else {
+                } else if current == 1 {
+                    div { class: "onboarding-example onboarding-reminder",
+                        div { class: "onboarding-reminder-line",
+                            span { "Send the draft" }
+                            div { class: "onboarding-time", "Due" }
+                        }
+                    }
+                } else if floating {
                     div { class: "onboarding-example onboarding-workspaces",
                         if api_preview() {
                             div { class: "onboarding-mini-header",
