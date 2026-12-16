@@ -4,7 +4,7 @@ Click the floating icon and choose **Open APIs** in the welcome screen or **APIs
 
 ## Choose an appearance
 
-Select the colored circle next to the layout buttons. Choose **System**, **Light**, or **Dark**, then try **Linen**, **Rose**, **Sage**, **Sky**, or **Graphite**. Changes apply to both windows. In Notes, choose a tint in **Preferences** and press **Done**. Existing installations keep their light or dark preference. New profiles follow macOS.
+Select **Settings** in the top bar. Choose **System**, **Light**, or **Dark**, then try **Linen**, **Rose**, **Sage**, **Sky**, or **Graphite**. Changes apply to both windows. In Notes, choose a tint in **Preferences** and press **Done**. Existing installations keep their light or dark preference. New profiles follow macOS.
 
 ## See an agent call your API
 
@@ -33,7 +33,7 @@ Combine terms like `post orders` or abbreviate a name like `lstord` for “List 
 
 ![Request actions in dark mode with the redacted cURL option selected.](media/request-actions.png)
 
-Select a folder to collapse or expand it. Filtering includes collapsed requests. Press **⌘\** to hide or restore the sidebar. The sliders beside **Notes** open Settings.
+Select a folder to collapse or expand it. Filtering includes collapsed requests. Press **⌘\** to hide or restore the sidebar.
 
 With a request tab focused, use ← and → to switch between parameters, headers, body and authentication. Home and End go to the first and last tabs. In a JSON response, press **⌘F** and search for a value to see it with its parent keys, or search for an object or array name to see its contents. Clear the search to restore the previous folds.
 

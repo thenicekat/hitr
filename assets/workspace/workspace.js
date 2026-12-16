@@ -81,7 +81,7 @@
     const delta = previous ? previous.getBoundingClientRect().top - next.getBoundingClientRect().top : 0;
     next.style.setProperty('--from-row', Math.abs(delta) < 80 ? delta + 'px' : '0px');
   }, true);
-  const popovers = '.collection-selector, .request-more, .history-menu, .tint-menu';
+  const popovers = '.collection-selector, .request-more, .history-menu';
   function dismiss(except, restoreFocus = false) {
     for (const owner of document.querySelectorAll(popovers)) {
       if (owner.contains(except)) continue;

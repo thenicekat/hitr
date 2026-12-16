@@ -17,7 +17,7 @@
 
 .main { display:grid; height:100%; grid-template-columns:clamp(224px,19.5vw,304px) minmax(0,1fr); }
 .requests, .desk { min-height:0; display:flex; flex-direction:column; }
-.window-tools, .rail-drag, .request-tools, .rail-actions, .filter-bar, .collection-name, .request-row, .draft-row, .folder-heading {
+.window-tools, .rail-drag, .request-tools, .filter-bar, .collection-name, .request-row, .draft-row, .folder-heading {
   display:flex; align-items:center; gap:var(--gap);
 }
 .window-tools, .rail-drag { height:48px; flex:none; color:var(--fg-dim); }
@@ -100,8 +100,6 @@
 .method-delete { color:var(--delete); }
 :is(.request-row,.folder-heading,.tab,.j-toggle,.json-viewport,.history-entry):focus-visible { outline-offset:-2px; }
 .load-more { display:block; margin:8px auto; }
-.collection-footer { padding-top:8px; border-top:1px solid var(--border); }
-.collection-footer .rail-actions { justify-content:flex-end; }
 
 /* Anchored controls. Only the tab body scrolls, keeping the address and actions visible. */
 .request-workspace, .management-page, .notes-workspace {

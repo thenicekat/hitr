@@ -339,30 +339,6 @@ input:focus, textarea:focus { outline: none; }
 .shortcut-list kbd { font:12px var(--ui); color:var(--fg); }
 @media (prefers-reduced-transparency:reduce) { .command-bg { -webkit-backdrop-filter:none; backdrop-filter:none; } }
 
-.tint-menu { position: relative; }
-.tint-menu summary {
-  display: grid; place-items: center; height: 32px; width: 32px;
-  list-style: none; border-radius: 10px;
-}
-.tint-menu summary::-webkit-details-marker { display:none; }
-.tint-menu summary:hover, .tint-menu[open] summary { background: var(--lens); box-shadow:var(--lens-shadow); }
-.tint-orb {
-  width: 18px; height: 18px; border-radius: 50%;
-  background: var(--brand);
-  box-shadow: inset 0 1px var(--rim), inset 0 0 0 1px #20190926, 0 1px 3px var(--cast);
-}
-.tint-popover {
-  position:absolute; z-index:60; top:calc(100% + 8px); right:0; width:322px; padding:18px;
-  color:var(--fg); background:var(--bg); border-radius:var(--panel-radius);
-  box-shadow:var(--panel-shadow), inset 0 1px var(--rim); transform-origin:88% top;
-}
-.tint-popover h4 { margin:16px 0 9px; font-weight:600; }
-.tint-popover h4:first-child { margin-top:0; }
-.tint-popover .appearance button { padding:8px 6px; }
-@media (prefers-reduced-motion:no-preference) {
-  .tint-popover { animation:reveal-surface var(--reveal); transition:background-color var(--reveal), color var(--reveal); }
-}
-
 /* Plugins share the request workspace's paper and tinted window frame. */
 .plugins-page {
   --plugin-inset:12px;--plugin-section:24px;--plugin-gap:8px;

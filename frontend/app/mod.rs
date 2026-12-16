@@ -909,18 +909,6 @@ pub fn App() -> Element {
                         disabled: navigating(),
                         on_select: move |id| navigate.call(Some(id)),
                     }
-                    footer { class: "collection-footer",
-                        div { class: "rail-actions",
-                            button {
-                                class: "btn icon",
-                                title: "Settings",
-                                aria_label: "Settings",
-                                aria_expanded: settings(),
-                                onclick: move |_| settings.toggle(),
-                                Icon { symbol: Symbol::Settings }
-                            }
-                        }
-                    }
                 }
                 div { class: "desk",
                     header { class: "window-tools", "data-tauri-drag-region": "",
@@ -1005,15 +993,14 @@ pub fn App() -> Element {
                                 }
                             }
                         }
-                        details { class: "tint-menu",
-                            summary {
-                                aria_label: "Customize appearance",
-                                title: "Customize appearance",
-                                span { class: "tint-orb", aria_hidden: "true" }
-                            }
-                            div { class: "tint-popover",
-                                crate::appearance::Appearance { preferences: appearance, on_error: move |msg| error.set(Some(msg)) }
-                            }
+                        button {
+                            class: "btn icon",
+                            title: "Settings",
+                            aria_label: "Settings",
+                            aria_haspopup: "dialog",
+                            aria_expanded: settings(),
+                            onclick: move |_| settings.toggle(),
+                            Icon { symbol: Symbol::Settings }
                         }
                         div {
                             class: "layout-control",
