@@ -187,3 +187,12 @@ input[type=checkbox] { accent-color: var(--accent); }
   .tint-choice:hover .swatch { transform: translateY(-2px); }
   .tint-choice:active .swatch { transform: scale(.94); }
 }
+
+/* The surrounding desktop controls suppress selection. Vault fields must
+   remain editable in both the floating panel and the API workspace. */
+.vault-dialog input {
+  -webkit-user-select: text;
+  user-select: text;
+  cursor: text;
+  caret-color: var(--fg);
+}

@@ -97,6 +97,7 @@ pub fn Activity(calls: Signal<Vec<AgentCall>>) -> Element {
                             strong { "{call.name}" }
                         }
                         div { class: "agent-meta", "{call.environment} · {clock(call.started)}" }
+                        if let Some(message)=&call.failure { div { class:"agent-error","{message}" } }
                     }
                     div { class: "agent-result",
                         if let Some(status) = call.status {

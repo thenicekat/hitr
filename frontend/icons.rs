@@ -10,10 +10,13 @@ pub enum Symbol {
     Notes,
     Folder,
     Agent,
+    Plugins,
+    Back,
     Settings,
     Locked,
     Unlocked,
     History,
+    Refresh,
     Copy,
     More,
     Send,
@@ -41,12 +44,17 @@ pub fn Icon(symbol: Symbol) -> Element {
         Plus => "M5 12h14M12 5v14",
         Notes => "M6 2h12q2 0 2 2v16q0 2-2 2H6q-2 0-2-2V4q0-2 2-2ZM8 9h8M8 14h8",
         Folder => "M3 7V6q0-2 2-2h5l3 3h6q2 0 2 2v9q0 2-2 2H5q-2 0-2-2ZM3 9h18",
+        Plugins => {
+            "M4 8V5q0-1 1-1h4a3 3 0 0 1 6 0h4q1 0 1 1v4a3 3 0 0 1 0 6v4q0 1-1 1h-4a3 3 0 0 0-6 0H5q-1 0-1-1v-4a3 3 0 0 0 0-6Z"
+        }
+        Back => "M14 6l-6 6 6 6",
         Agent => "M12 3 21 8v9l-9 5-9-5V8ZM3 8l9 5 9-5M12 13v9M7.5 5.5l9 5",
         Settings => {
             "M3 7h9m6 0h3M3 17h3m6 0h9M18 7a3 3 0 1 1-6 0 3 3 0 1 1 6 0ZM12 17a3 3 0 1 1-6 0 3 3 0 1 1 6 0Z"
         }
         Locked => "M7 10V7a5 5 0 0 1 10 0v3",
         Unlocked => "M7 10V7a5 5 0 0 1 9.8-1.4",
+        Refresh => "M20 4v6h-6M4 20v-6h6M4 9a8 8 0 0 1 14-2l2 3M20 15a8 8 0 0 1-14 2l-2-3",
         History => "M3 5v5h5M3 10a9 9 0 1 1 .5 6M12 7v5l3 2",
         Copy => {
             "M10 8h9q2 0 2 2v9q0 2-2 2h-9q-2 0-2-2v-9q0-2 2-2ZM4 16Q3 16 3 14V5Q3 3 5 3H14Q16 3 16 4"

@@ -133,9 +133,9 @@ mod tests {
         let destination = dir.path().join("backup.zip");
         backup(&root, &destination, Some(&notes)).unwrap();
         let archive = zip::ZipArchive::new(std::fs::File::open(destination).unwrap()).unwrap();
-        let names: Vec<_> = archive.file_names().collect();
-        assert!(names.contains(&"collection/request.yml"));
-        assert!(names.contains(&"notes.json"));
+        let names: Vec<_> = archive.file_names().collect::<Result<_, _>>().unwrap();
+        assert!(names.iter().any(|n| n == "collection/request.yml"));
+        assert!(names.iter().any(|n| n == "notes.json"));
         assert!(!names.iter().any(|name| name.contains("history")
             || name.contains("trash")
             || name.contains("vault")));

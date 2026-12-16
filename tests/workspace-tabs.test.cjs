@@ -43,6 +43,7 @@ test('workspace tabs activate independently of the request editor tabs', t => {
     <div class="workspace-tabs" role="tablist">
       <button role="tab">Requests</button>
       <button role="tab">Agent Access &amp; Environments</button>
+      <button role="tab">Plugins</button>
       <button role="tab">Notes</button>
     </div>
     <div class="req-tabs" role="tablist"><button role="tab">Body</button></div>
@@ -55,8 +56,8 @@ test('workspace tabs activate independently of the request editor tabs', t => {
   const activations = [];
   document.addEventListener('click', event => activations.push(event.target.textContent));
   document.querySelector('.workspace-tabs button').focus();
-  for (const key of ['ArrowRight', 'End', 'ArrowRight']) {
+  for (const key of ['ArrowRight', 'ArrowRight', 'End', 'ArrowRight']) {
     document.activeElement.dispatchEvent(new window.KeyboardEvent('keydown', { key, bubbles: true }));
   }
-  assert.deepEqual(activations, ['Agent Access & Environments', 'Notes', 'Requests']);
+  assert.deepEqual(activations, ['Agent Access & Environments', 'Plugins', 'Notes', 'Requests']);
 });

@@ -2,7 +2,7 @@
 mod search;
 use crate::{
     icons::{Icon, Symbol},
-    types::{Collection, Request},
+    types::{Collection, Provider, Request},
 };
 use dioxus::prelude::*;
 pub(super) use search::remember;
@@ -31,6 +31,7 @@ pub(super) enum Command {
     OpenApi,
     Environments,
     Agent,
+    Plugins(Option<Provider>),
     Settings,
     Copy(String, CopyFormat),
     Close,
@@ -133,10 +134,17 @@ pub(super) fn Commands(
         ("Import OpenAPI", Command::OpenApi),
         ("Manage environments", Command::Environments),
         ("Agent Access (MCP)", Command::Agent),
+        ("Plugins", Command::Plugins(None)),
         ("Settings", Command::Settings),
     ] {
         if matches(name) {
             choices.push((name.to_string(), "Action".to_string(), action));
+        }
+    }
+    for provider in Provider::ALL.into_iter().filter(|p| !p.coming_soon()) {
+        let label = format!("Plugins · {}", provider.name());
+        if matches(&label) {
+            choices.push((label, "Action".to_owned(), Command::Plugins(Some(provider))));
         }
     }
     let mut rows = Vec::new();
@@ -375,6 +383,7 @@ pub(super) fn Commands(
                                         Command::OpenApi => Symbol::File,
                                         Command::Save => Symbol::Check,
                                         Command::Agent => Symbol::Agent,
+                                        Command::Plugins(_) => Symbol::Plugins,
                                         Command::Environments => Symbol::Globe,
                                         _ => Symbol::Settings,
                                     },

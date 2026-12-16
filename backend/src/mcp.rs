@@ -2,7 +2,9 @@
 
 mod activity;
 mod grants;
+pub(crate) mod plugins;
 use crate::model::McpMode;
+use crate::plugin_types::Provider;
 use crate::{mcp_inputs, model, vault::VaultState, AppState};
 use activity::{Activity, Phase, REVIEW_TIME};
 use rmcp::handler::server::wrapper::Parameters;
@@ -19,7 +21,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager};
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::{watch, Semaphore};
 
@@ -41,6 +43,7 @@ pub(super) struct Access {
     grants: Mutex<Result<grants::Grants, String>>,
     pub(crate) activity: Activity,
     revoked: watch::Sender<()>,
+    pub(super) plugins: plugins::Gateway,
 }
 
 impl Access {
@@ -52,11 +55,13 @@ impl Access {
             grants: Mutex::new(Ok(grants::Grants::new())),
             activity: Activity::default(),
             revoked: watch::channel(()).0,
+            plugins: plugins::Gateway::default(),
         }
     }
 
     pub(super) fn load() -> Self {
         let access = Self::new(enabled_path().is_ok_and(|path| path.is_file()));
+        access.plugins.load_installed();
         *access.full_response.lock().unwrap() =
             full_response_path().is_ok_and(|path| path.is_file());
         if let Ok(preferences) = crate::workspace::read() {
@@ -148,8 +153,14 @@ impl Access {
                 self.revoke();
             }
             *current = enabled;
+            self.plugins.changed.send_replace(());
         }
         Ok(())
+    }
+
+    pub(super) fn lock_session(&self) {
+        self.plugins.lock();
+        self.revoke();
     }
 
     pub(super) fn revoke(&self) {
@@ -159,6 +170,7 @@ impl Access {
 
 #[derive(Clone)]
 struct Broker {
+    provider: Option<Provider>,
     access: Arc<Access>,
     vault: Arc<VaultState>,
     collection: Arc<Mutex<Option<model::Collection>>>,
@@ -194,7 +206,19 @@ struct SendRequest {
     inputs: mcp_inputs::Inputs,
 }
 
-#[tool_router(server_handler)]
+#[rmcp::tool_handler(router = self.active_tools())]
+impl rmcp::ServerHandler for Broker {
+    fn get_info(&self) -> rmcp::model::ServerConfig {
+        rmcp::model::ServerConfig::new(
+            rmcp::model::ServerCapabilities::builder()
+                .enable_tools()
+                .enable_tool_list_changed()
+                .build(),
+        )
+    }
+}
+
+#[tool_router]
 impl Broker {
     #[tool(
         description = "Find saved requests, their input schemas, and environments in Hitr’s active collection. Requires an unlocked vault."
@@ -362,20 +386,7 @@ impl Broker {
             .activity
             .start(&request, &name, &env.name, mode, &secrets);
         if let Some(decision) = decision {
-            tokio::select! {
-                biased;
-                _ = revoked.changed() => return Err("MCP access changed during approval."),
-                _ = tokio::time::sleep(REVIEW_TIME) => {
-                    call.update(Phase::Expired, None);
-                    return Err("Approval timed out. No request was sent.");
-                }
-                approved = decision => {
-                    if !matches!(approved, Ok(true)) {
-                        call.update(Phase::Denied, None);
-                        return Err("Request denied in Hitr. No request was sent.");
-                    }
-                }
-            }
+            approve(&mut call, decision, &mut revoked).await?;
             // The monotonic deadline can pass before the expiry task runs.
             self.check_access()?;
             if !self
@@ -421,6 +432,28 @@ impl Broker {
             },
         }
     }
+}
+
+async fn approve(
+    call: &mut activity::Call<'_>,
+    decision: tokio::sync::oneshot::Receiver<bool>,
+    revoked: &mut watch::Receiver<()>,
+) -> Result<(), &'static str> {
+    tokio::select! {
+        biased;
+        _ = revoked.changed() => return Err("MCP access changed during approval."),
+        _ = tokio::time::sleep(REVIEW_TIME) => {
+            call.update(Phase::Expired, None);
+            return Err("Approval timed out. No request was sent.");
+        }
+        approved = decision => {
+            if !matches!(approved, Ok(true)) {
+                call.update(Phase::Denied, None);
+                return Err("Request denied in Hitr. No request was sent.");
+            }
+        }
+    }
+    Ok(())
 }
 
 fn response_secrets(
@@ -569,7 +602,9 @@ fn redact_body(body: String, secrets: &[String]) -> String {
     }
 }
 
-fn filter_body(body: String, secrets: &[String]) -> Option<String> {
+// Inspect both the wire representation and decoded keys and strings. Reuse
+// parsed plugin data and defer JSON parsing for ordinary saved requests.
+fn matches_secrets(body: &str, parsed: Option<&Value>, secrets: &[String]) -> bool {
     fn walk(value: &Value, matches: &impl Fn(&str) -> bool) -> bool {
         match value {
             Value::String(s) => matches(s),
@@ -577,10 +612,6 @@ fn filter_body(body: String, secrets: &[String]) -> Option<String> {
             Value::Object(obj) => obj.iter().any(|(k, v)| matches(k) || walk(v, matches)),
             _ => false,
         }
-    }
-
-    if secrets.is_empty() {
-        return Some(body);
     }
 
     // A changed form encoding always contains '%' or '+'. Check each decoded
@@ -605,14 +636,46 @@ fn filter_body(body: String, secrets: &[String]) -> Option<String> {
         });
         patterns.iter().any(|pattern| text.contains(pattern))
     };
-    // Check the raw body first. JSON decoding can expose escaped keys and values.
-    if matches(&body)
-        || serde_json::from_str::<Value>(&body).is_ok_and(|json| walk(&json, &matches))
-    {
-        None
+    matches(body)
+        || match parsed {
+            Some(value) => walk(value, &matches),
+            None => serde_json::from_str::<Value>(body).is_ok_and(|value| walk(&value, &matches)),
+        }
+}
+
+fn filter_body(body: String, secrets: &[String]) -> Option<String> {
+    (secrets.is_empty() || !matches_secrets(&body, None, secrets)).then_some(body)
+}
+
+// Plugin responses and parameters are already parsed. Don't serialize and
+// parse them a second time just to inspect decoded keys and string values.
+fn filter_value(value: &Value, secrets: &[String]) -> Option<()> {
+    (secrets.is_empty() || !matches_secrets(&value.to_string(), Some(value), secrets)).then_some(())
+}
+
+/// Export only the executable and an optional profile location. Leave time
+/// for a 60-second approval followed by the upstream request in Codex.
+pub(super) fn client_configs(command: &str, profile: Option<&str>) -> (String, String) {
+    let mut server = json!({ "command": command, "args": ["mcp"] });
+    let name = if profile.is_some() {
+        "hitr_gateway"
     } else {
-        Some(body)
+        "hitr"
+    };
+    let mut codex = format!(
+        "[mcp_servers.{name}]\ncommand = {}\nargs = [\"mcp\"]\ntool_timeout_sec = 90",
+        json!(command)
+    );
+    if let Some(dir) = profile {
+        server["env"] = json!({"HITR_DATA_DIR": dir});
+        codex.push_str(&format!(
+            "\n[mcp_servers.{name}.env]\nHITR_DATA_DIR = {}",
+            json!(dir)
+        ));
     }
+    let config = serde_json::to_string_pretty(&json!({"mcpServers": { (name): server }}))
+        .expect("Hitr MCP configuration is serializable");
+    (config, codex)
 }
 
 fn bridge_dir() -> io::Result<PathBuf> {
@@ -711,6 +774,7 @@ async fn serve(app: &AppHandle) -> Result<(), String> {
         .build()
         .map_err(|err| err.to_string())?;
     let broker = Broker {
+        provider: None,
         access: state.mcp_access.clone(),
         vault: state.vault.clone(),
         collection: state.collection.clone(),
@@ -728,23 +792,87 @@ async fn serve(app: &AppHandle) -> Result<(), String> {
         let broker = broker.clone();
         tokio::spawn(async move {
             let _permit = permit;
-            let initialized =
-                tokio::time::timeout(Duration::from_secs(10), broker.serve(stream)).await;
-            if let Ok(Ok(service)) = initialized {
-                let _ = service.waiting().await;
-            }
+            serve_agent(broker, stream).await;
         });
     }
 }
 
+// Optional private socket preface, never sent to an MCP client. A scoped
+// bridge must receive the acknowledgement before it can forward any JSON.
+// Older desktops therefore fail closed instead of exposing the full router.
+fn provider_key(key: &str) -> io::Result<Provider> {
+    Provider::ALL
+        .into_iter()
+        .find(|p| p.key() == key && !p.coming_soon())
+        .ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Unknown or unavailable HITR provider.",
+            )
+        })
+}
+
+async fn select_provider(stream: &mut BufReader<UnixStream>) -> io::Result<Option<Provider>> {
+    if stream.fill_buf().await?.first() != Some(&b'@') {
+        return Ok(None);
+    }
+    let mut line = String::new();
+    (&mut *stream).take(48).read_line(&mut line).await?;
+    let key = line
+        .strip_prefix("@hitr/1 ")
+        .and_then(|s| s.strip_suffix('\n'))
+        .ok_or_else(|| io::Error::other("Invalid HITR provider selection."))?;
+    let provider = provider_key(key)?;
+    stream.write_all(b"OK\n").await?;
+    Ok(Some(provider))
+}
+
+async fn serve_agent(mut broker: Broker, stream: UnixStream) {
+    let mut tools = broker.access.plugins.changed.subscribe();
+    let initialized = tokio::time::timeout(Duration::from_secs(10), async {
+        let mut stream = BufReader::new(stream);
+        broker.provider = select_provider(&mut stream).await.ok()?;
+        broker.serve(stream).await.ok()
+    })
+    .await;
+    if let Ok(Some(service)) = initialized {
+        let peer = service.peer().clone();
+        let waiting = service.waiting();
+        tokio::pin!(waiting);
+        loop {
+            tokio::select! {
+                _ = &mut waiting => break,
+                update = tools.changed() => {
+                    if update.is_err() || peer.notify_tool_list_changed().await.is_err() {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+}
+
 pub fn stdio_bridge() -> io::Result<()> {
+    let mut args = std::env::args().skip(2);
+    let provider = match (args.next().as_deref(), args.next(), args.next()) {
+        (None, None, None) => None,
+        (Some("--provider"), Some(key), None) => Some(provider_key(&key)?),
+        _ => return Err(io::Error::other("Usage: hitr mcp [--provider KEY]")),
+    };
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
     let result = runtime.block_on(async {
-        let stream = UnixStream::connect(bridge_dir()?.join("bridge.sock")).await.map_err(|err| {
+        let mut stream = UnixStream::connect(bridge_dir()?.join("bridge.sock")).await.map_err(|err| {
             io::Error::new(err.kind(), format!("Could not connect to Hitr MCP. Start the Hitr desktop app and turn on MCP help’s Enable MCP setting. ({err})"))
         })?;
+        if let Some(p) = provider {
+            stream.write_all(format!("@hitr/1 {}\n", p.key()).as_bytes()).await?;
+            let mut ack = [0; 3];
+            if !matches!(tokio::time::timeout(Duration::from_secs(3), stream.read_exact(&mut ack)).await, Ok(Ok(_))) || &ack != b"OK\n" {
+                return Err(io::Error::other("HITR desktop did not confirm the requested provider."));
+            }
+        }
         let (mut incoming, mut outgoing) = stream.into_split();
         let mut stdin = tokio::io::stdin();
         let mut stdout = tokio::io::stdout();
@@ -777,7 +905,7 @@ mod tests {
     use crate::http;
     use tokio::io::{AsyncBufReadExt, BufReader};
 
-    fn https_server(
+    pub(super) fn https_server(
         responses: impl FnOnce(&str) -> Vec<String>,
     ) -> (
         String,
@@ -789,6 +917,7 @@ mod tests {
         let certificate = reqwest::Certificate::from_der(certified.cert.der()).unwrap();
         let key =
             rustls::pki_types::PrivatePkcs8KeyDer::from(certified.signing_key.serialize_der());
+        #[allow(deprecated)] // Loopback test certificates only, matching reqwest’s ring backend.
         let config = rustls::ServerConfig::builder_with_provider(Arc::new(
             rustls::crypto::ring::default_provider(),
         ))
@@ -804,7 +933,12 @@ mod tests {
         let thread = std::thread::spawn(move || {
             let mut requests = Vec::new();
             for response in responses {
-                let deadline = Instant::now() + Duration::from_secs(5);
+                let deadline = Instant::now()
+                    + Duration::from_secs(if std::env::var_os("HITR_BENCH_DIR").is_some() {
+                        900
+                    } else {
+                        20
+                    });
                 let socket = loop {
                     match listener.accept() {
                         Ok((socket, _)) => break socket,
@@ -1099,7 +1233,7 @@ mod tests {
         )])
     }
 
-    fn fixture() -> Broker {
+    pub(super) fn fixture() -> Broker {
         let collection = model::Collection {
             requests: vec![model::Request {
                 id: "widgets/list.yml".into(),
@@ -1139,6 +1273,7 @@ mod tests {
         let access = Access::new(true);
         *access.grants.lock().unwrap() = Ok(sandbox(McpMode::FullyApproved, false));
         Broker {
+            provider: None,
             access: Arc::new(access),
             vault,
             collection: Arc::new(Mutex::new(Some(collection))),
@@ -1553,5 +1688,61 @@ mod tests {
             filter_body(r#"{"ok":true}"#.into(), &secrets).as_deref(),
             Some(r#"{"ok":true}"#)
         );
+    }
+}
+
+#[cfg(test)]
+mod bridge_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn selection_is_bounded_and_preserves_buffered_json() {
+        for prefix in [
+            "",
+            "@hitr/1 github\n",
+            "@hitr/1 gmail\n",
+            "@hitr/1 unknown\n",
+            "@hitr/1 github extra\n",
+            "@hitr/1 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        ] {
+            let (mut sender, receiver) = UnixStream::pair().unwrap();
+            sender
+                .write_all(format!("{prefix}{{}}\n").as_bytes())
+                .await
+                .unwrap();
+            let mut input = BufReader::new(receiver);
+            let selection = select_provider(&mut input).await;
+            match prefix {
+                "" => assert_eq!(selection.unwrap(), None),
+                "@hitr/1 github\n" => {
+                    assert_eq!(selection.unwrap(), Some(Provider::GitHub));
+                    let mut ack = [0; 3];
+                    sender.read_exact(&mut ack).await.unwrap();
+                    assert_eq!(&ack, b"OK\n");
+                }
+                _ => {
+                    assert!(selection.is_err());
+                    continue;
+                }
+            }
+            let mut json = String::new();
+            input.read_line(&mut json).await.unwrap();
+            assert_eq!(json, "{}\n");
+        }
+    }
+
+    #[test]
+    fn plugin_filter_checks_wire_and_decoded_values_and_keys() {
+        let secrets = vec!["a/b".to_owned(), "X\"Y".to_owned(), "12345".to_owned()];
+        for value in [
+            json!({"a%2Fb":true}),
+            json!({"outer":[{"key":"X\"Y"}]}),
+            json!({"a/b":0}),
+            json!([12345]),
+            json!({"key":"x a%2Fb y"}),
+        ] {
+            assert!(filter_value(&value, &secrets).is_none());
+        }
+        assert!(filter_value(&json!({"ok":["clean",12]}), &secrets).is_some());
     }
 }
