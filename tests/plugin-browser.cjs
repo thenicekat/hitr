@@ -209,6 +209,15 @@ async function run() {
           'html[data-theme=' + (build === 'release' ? 'dark' : 'light') + ']',
         )
         .waitFor();
+      const tabs = page.locator('.window-tools .workspace-tabs [role=tab]');
+      assert.deepEqual(
+        await tabs.evaluateAll((nodes) => nodes.map((tab) => tab.getAttribute('aria-controls'))),
+        ['workspace-requests', 'workspace-agent-access', 'workspace-plugins', 'workspace-notes'],
+      );
+      const frame = await page.locator('.app').evaluate(
+        (app) => getComputedStyle(app, '::before').backgroundImage,
+      );
+      assert.match(frame, /^linear-gradient\(153deg, .* 58%, /);
       if (process.env.CATALOG_CAPTURE)
         await page.screenshot({ path: process.env.CATALOG_CAPTURE });
       const search = page.getByPlaceholder('Search plugins');
