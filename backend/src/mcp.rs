@@ -570,26 +570,44 @@ fn redact_body(body: String, secrets: &[String]) -> String {
 }
 
 fn filter_body(body: String, secrets: &[String]) -> Option<String> {
-    fn has_secret(text: &str, secrets: &[String]) -> bool {
-        secrets.iter().any(|secret| {
-            let encoded: String = url::form_urlencoded::byte_serialize(secret.as_bytes()).collect();
-            text.contains(secret) || text.contains(&encoded)
-        })
-    }
-
-    fn contains_secret(value: &Value, secrets: &[String]) -> bool {
+    fn walk(value: &Value, matches: &impl Fn(&str) -> bool) -> bool {
         match value {
-            Value::String(s) => has_secret(s, secrets),
-            Value::Array(values) => values.iter().any(|v| contains_secret(v, secrets)),
-            Value::Object(obj) => obj
-                .iter()
-                .any(|(k, v)| has_secret(k, secrets) || contains_secret(v, secrets)),
+            Value::String(s) => matches(s),
+            Value::Array(values) => values.iter().any(|v| walk(v, matches)),
+            Value::Object(obj) => obj.iter().any(|(k, v)| matches(k) || walk(v, matches)),
             _ => false,
         }
     }
 
-    if has_secret(&body, secrets)
-        || serde_json::from_str::<Value>(&body).is_ok_and(|json| contains_secret(&json, secrets))
+    if secrets.is_empty() {
+        return Some(body);
+    }
+
+    // A changed form encoding always contains '%' or '+'. Check each decoded
+    // string too, since JSON escapes can hide either marker in the raw body.
+    let encoded = std::cell::OnceCell::new();
+    let matches = |text: &str| {
+        if secrets.iter().any(|secret| text.contains(secret)) {
+            return true;
+        }
+        if !text.contains(['%', '+']) {
+            return false;
+        }
+        let patterns = encoded.get_or_init(|| {
+            zeroize::Zeroizing::new(
+                secrets
+                    .iter()
+                    .map(|secret| {
+                        url::form_urlencoded::byte_serialize(secret.as_bytes()).collect::<String>()
+                    })
+                    .collect::<Vec<_>>(),
+            )
+        });
+        patterns.iter().any(|pattern| text.contains(pattern))
+    };
+    // Check the raw body first. JSON decoding can expose escaped keys and values.
+    if matches(&body)
+        || serde_json::from_str::<Value>(&body).is_ok_and(|json| walk(&json, &matches))
     {
         None
     } else {
@@ -1495,6 +1513,34 @@ mod tests {
         .unwrap();
         assert_eq!(redacted.as_object().unwrap().len(), 3);
         assert_eq!(redacted["value"], "[REDACTED]");
+    }
+
+    #[test]
+    fn filter_checks_multiple_secrets_in_keys_values_and_plain_text() {
+        let secrets = vec![
+            "plain".into(),
+            "a/b c".into(),
+            "12345".into(),
+            "two words".into(),
+        ];
+        for body in [
+            r#"{"nested":[{"pl\u0061in":0}]}"#,
+            r#"{"nested":[{"a%2Fb+c":true}]}"#,
+            r#"{"items":[0,{"key":"a\u002fb c"}]}"#,
+            r#"{"items":["a%2Fb\u002bc"]}"#,
+            r#"{"a\u00252Fb\u002bc":true}"#,
+            r#"{"count":12345}"#,
+            "raw a/b c",
+            "encoded a%2Fb+c",
+            "two+words",
+            r#"{"nested":["two\u002bwords"]}"#,
+        ] {
+            assert!(filter_body(body.into(), &secrets).is_none(), "{body}");
+        }
+        for body in ["no match", r#"{ "safe": ["a/b", 1234] }"#] {
+            assert_eq!(filter_body(body.into(), &secrets).as_deref(), Some(body));
+        }
+        assert_eq!(filter_body("plain".into(), &[]).as_deref(), Some("plain"));
     }
 
     #[test]
