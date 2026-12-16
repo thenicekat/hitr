@@ -34,7 +34,6 @@
 
 .agent-review { background:var(--bg2); margin:0; padding:4px 18px 16px; box-shadow:none; border-radius:0; }
 .agent-review .agent-meta { font-size:12px; }
-.agent-review .agent-meta [data-production=true] { color:var(--warn); }
 .agent-review pre { font:12px/1.6 var(--mono); max-height:clamp(110px,28vh,320px); }
 .agent-review .agent-actions button { min-height:32px; font-size:13px; }
 .agent-row { padding-block:14px; }

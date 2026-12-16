@@ -63,10 +63,22 @@ pub(super) fn EnvironmentManager(
                                 div { key: "{path}", class: "environment-row",
                                     div { class: "environment-heading",
                                         div { class: "environment-name",
-                                            strong { "data-production": super::is_production(&name), "{name}" }
+                                            strong { "{name}" }
                                             div { class: "environment-meta",
-                                                "{env.variables.len()} variables"
-                                                if active.as_ref() == Some(&name) { span { "Current" } }
+                                                span { "{env.variables.len()} variables" }
+                                                if active.as_ref() == Some(&name) {
+                                                    span { class: "environment-current", "Current" }
+                                                }
+                                                if let Some(grant) = grant {
+                                                    span { class: "mcp-env-summary", "data-unrestricted": grant.mode == McpMode::FullyApproved,
+                                                        "{grant.mode.label()} · "
+                                                        if let Some(left) = grant.seconds_left {
+                                                            "{left / 60}m {left % 60}s left"
+                                                        } else {
+                                                            "Until revoked"
+                                                        }
+                                                    }
+                                                }
                                             }
                                         }
                                         div { class: "environment-actions",
@@ -106,16 +118,6 @@ pub(super) fn EnvironmentManager(
                                                         "Revoke"
                                                     }
                                                 }
-                                            }
-                                        }
-                                    }
-                                    if let Some(grant) = grant {
-                                        div { class: "mcp-env-summary", "data-unrestricted": grant.mode == McpMode::FullyApproved,
-                                            "{grant.mode.label()} · "
-                                            if let Some(left) = grant.seconds_left {
-                                                "{left / 60}m {left % 60}s left"
-                                            } else {
-                                                "Until revoked"
                                             }
                                         }
                                     }

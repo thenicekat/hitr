@@ -204,7 +204,6 @@ pub(super) fn RequestEditor(
     });
     let selected = selected_env().unwrap_or_default();
     let environment = envs.iter().find(|e| e.name == selected);
-    let production = super::is_production(&selected);
     let origin = public_origin(&draft.read().http.url, environment);
     let enabled = |items: &[KV]| {
         items
@@ -250,7 +249,6 @@ pub(super) fn RequestEditor(
                 div {
                     class: "request-environment",
                     title: "Environment: {selected}",
-                    "data-production": "{production}",
                     Icon { symbol: Symbol::Globe }
                     if vault_locked {
                         button {
@@ -431,7 +429,7 @@ pub(super) fn RequestEditor(
                 }
             }
             if let Some(origin) = origin {
-                div { class: "origin", "data-production": "{production}",
+                div { class: "origin",
                     "Destination"
                     code { "{origin}" }
                 }
@@ -931,16 +929,6 @@ mod tests {
         assert!(has_authorization(&http));
         http.headers[0].enabled = Some(false);
         assert!(!has_authorization(&http));
-    }
-
-    #[test]
-    fn production_names_are_matched_as_whole_words() {
-        for name in ["PROD", "us-production-2", "live_eu"] {
-            assert!(super::super::is_production(name));
-        }
-        for name in ["Products", "delivery", "Staging"] {
-            assert!(!super::super::is_production(name));
-        }
     }
 
     #[test]

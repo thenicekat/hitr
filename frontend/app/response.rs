@@ -98,7 +98,6 @@ pub(super) fn Response(
                     }
                     span {
                         class: "response-context",
-                        "data-production": "{super::is_production(&resp.environment)}",
                         title: "Sent from {resp.environment}",
                         "{resp.environment}"
                     }

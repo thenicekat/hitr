@@ -135,7 +135,6 @@ input:focus, textarea:focus { outline: none; }
 .command-environment, .command-buttons, .command-buttons button { display:flex; align-items:center; gap:7px; }
 .command-environment { min-width:0; }
 .command-environment .glyph { height:15px; width:15px; }
-.command-environment[data-production=true] { color:var(--warn); font-weight:620; }
 .command-buttons { margin-left:auto; gap:3px; }
 .command-buttons button { height:31px; padding:0 8px; border-radius:7px; }
 .command-buttons .command-primary { font-weight:580; color:var(--fg); }
@@ -263,7 +262,6 @@ input:focus, textarea:focus { outline: none; }
 .mcp-hint, .mcp-error { margin: 8px 0 0; font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; }
 .mcp-hint { color: var(--fg-dim); }
 .mcp-expiry { display: flex; gap: 7px; align-items: center; }
-.mcp-env-summary { font-size: 11px; color: var(--fg-dim); font-variant-numeric: tabular-nums; margin-top: 3px; }
 .mcp-modes { display: flex; padding: 3px; margin: 10px 0 7px; border: 1px solid var(--border); border-radius: 7px; background: var(--bg3); }
 .mcp-modes button { flex: 1; border: 0; border-radius: 4px; background: transparent; color: var(--fg-dim); font: inherit; font-size: 12px; padding: 7px 2px; cursor: pointer; }
 .mcp-modes button[aria-pressed="true"] { background: var(--bg); color: var(--fg); font-weight: 600; box-shadow: 0 1px 3px var(--shadow); }

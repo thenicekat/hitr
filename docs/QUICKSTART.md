@@ -51,7 +51,7 @@ A draft containing unsaved literal credentials is not written to the workspace p
 
 Beside **New request**, use the terminal icon to import a cURL command or the document icon to import an OpenAPI file. cURL supports headers, query strings, JSON/text bodies, Basic authentication, and literal cookies. Unsupported options such as multipart uploads or proxy configuration produce an explicit error; Hitr does not silently drop them. The first newly imported request opens after import.
 
-The environment selector in **Requests** chooses the environment for sending. Use the **Environments** section in **Agent Access & Environments** to create environments, edit variables, or manage agent access. The gear beside the selector opens the same tab. Names containing a separate “prod”, “production” or “live” component appear in amber. Check the actual URL before sending. Variables use `{{name}}` references. Missing values are named in an error before anything is sent.
+The environment selector in **Requests** chooses the environment for sending. Use the **Environments** section in **Agent Access & Environments** to create environments, edit variables, or manage agent access. The gear beside the selector opens the same tab. Check the actual URL before sending. Variables use `{{name}}` references. Missing values are named in an error before anything is sent.
 
 ## Return to your work
 

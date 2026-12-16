@@ -68,7 +68,7 @@ pub fn Activity(calls: Signal<Vec<AgentCall>>) -> Element {
                         code { class: "agent-method","data-method":"{call.method}", "{call.method}" }
                         strong { "{call.name}" }
                     }
-                    div { class: "agent-meta", strong { "data-production":"{crate::app::is_production(&call.environment)}","{call.environment}" } " · Local MCP client" }
+                    div { class: "agent-meta", strong { "{call.environment}" } " · Local MCP client" }
                     pre { tabindex: "0", aria_label: "Destination and body preview", "{call.review.as_deref().unwrap_or_default()}" }
                     div { class: "agent-actions",
                         Countdown { started: call.started }

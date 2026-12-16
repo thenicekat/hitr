@@ -26,14 +26,6 @@ use response::Response;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
 
-pub(crate) fn is_production(name: &str) -> bool {
-    name.split(|c: char| !c.is_ascii_alphanumeric()).any(|s| {
-        ["prod", "production", "live"]
-            .iter()
-            .any(|label| s.eq_ignore_ascii_case(label))
-    })
-}
-
 fn body_size(bytes: usize) -> String {
     match bytes {
         0..1024 => format!("{bytes} B"),

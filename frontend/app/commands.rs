@@ -414,7 +414,7 @@ pub(super) fn Commands(
                 }
                 footer {
                     if !environment.is_empty() {
-                        span { class: "command-environment", "data-production": super::is_production(&environment),
+                        span { class: "command-environment",
                             Icon { symbol: Symbol::Globe }
                             span { "{environment}" }
                         }
