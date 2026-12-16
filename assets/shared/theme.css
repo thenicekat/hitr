@@ -7,10 +7,14 @@
   --bg2: #f6f3ed;
   --bg3: #ede9e1;
   --paper: #fffcf6;
-  --frame: #fbe4b8;
+  --frame: linear-gradient(153deg, var(--sky), var(--mist) 58%, var(--shade));
+  --sky: #ffdc93;
+  --mist: #f7eddb;
+  --shade: #efdab8;
   --film: #fcf8ef60;
   --brand: #ffd578;
   --rim: #ffffffdb;
+  --glint: #ffffff73;
   --lens: #ffffff64;
   --cast: #32291c21;
   --glass: .48;
@@ -50,10 +54,14 @@
   --bg2: #282827;
   --bg3: #373531;
   --paper: #252422;
-  --frame: #40362e;
+  --frame: linear-gradient(153deg, var(--sky), var(--mist) 58%, var(--shade));
+  --sky: #564431;
+  --mist: #302c2b;
+  --shade: #3c332d;
   --film: #19191a80;
   --brand: #ffd17c;
   --rim: #ffffff44;
+  --glint: #fff5e51b;
   --lens: #ffffff12;
   --cast: #0c080939;
   --glass: .43;
@@ -79,46 +87,52 @@
   --highlight: #fffaf319;
 }
 /* Tints affect the window and controls. Status, syntax and warning colors
-   stay consistent. */
+   stay consistent. Registered colors let WebKit blend the frame in place. */
+@property --sky { syntax: "<color>"; inherits: true; initial-value: #ffdc93; }
+@property --mist { syntax: "<color>"; inherits: true; initial-value: #f7eddb; }
+@property --shade { syntax: "<color>"; inherits: true; initial-value: #efdab8; }
 :root[data-tint=Rose] {
-  --frame: #f9beb9; --brand: #ffbcae;
+  --sky: #f49c9a; --mist: #ffded9; --shade: #eebdb1; --brand: #ffbcae;
   --bg: #fefbf9; --bg2: #f8f1ef; --bg3: #f3e8e5; --paper: #fff8f4;
   --accent: #803641; --accent2: #692b34;
 }
 :root[data-tint=Sage] {
-  --frame: #bed8b8; --brand: #bfe1a8;
+  --sky: #9dc396; --mist: #deecd9; --shade: #c9d5ac; --brand: #bfe1a8;
   --bg: #fbfcf8; --bg2: #f1f4ed; --bg3: #e7edde; --paper: #f9fbf1;
   --accent: #354f3b; --accent2: #233929;
 }
 :root[data-tint=Sky] {
-  --frame: #b9d1f4; --brand: #b5ceff;
+  --sky: #94baed; --mist: #dde6fb; --shade: #c7c9ee; --brand: #b5ceff;
   --bg: #fcfcfe; --bg2: #f1f3f8; --bg3: #e8ecf4; --paper: #f8f9fe;
   --accent: #345193; --accent2: #233e78;
 }
 :root[data-tint=Graphite] {
-  --frame: #cecfd5; --brand: #e6e7eb;
+  --sky: #b2b6c1; --mist: #e5e5e8; --shade: #c8cacf; --brand: #e6e7eb;
   --bg: #fbfbfb; --bg2: #f1f1f2; --bg3: #e8e8e9; --paper: #f7f7f6;
   --accent: #28282c; --accent2: #434449;
 }
 :root[data-theme=dark][data-tint=Rose] {
-  --frame: #63343f;
+  --sky: #87394a; --mist: #452e38; --shade: #623734;
   --bg: #231f21; --bg2: #30282b; --bg3: #3e3337; --paper: #282325;
   --accent: #ffb9ad; --accent2: #ffd3c8;
 }
 :root[data-theme=dark][data-tint=Sage] {
-  --frame: #354c37;
+  --sky: #456443; --mist: #27372c; --shade: #454836;
   --bg: #1d211e; --bg2: #282e28; --bg3: #323c36; --paper: #222721;
   --accent: #c0d9b6; --accent2: #dfead1;
 }
 :root[data-theme=dark][data-tint=Sky] {
-  --frame: #2f4266;
+  --sky: #375688; --mist: #28304a; --shade: #35304d;
   --bg: #1c1e23; --bg2: #252831; --bg3: #313643; --paper: #22252c;
   --accent: #aec7ff; --accent2: #cbd9fe;
 }
 :root[data-theme=dark][data-tint=Graphite] {
-  --frame: #33343b;
+  --sky: #40414a; --mist: #27272c; --shade: #39393b;
   --bg: #1d1d1f; --bg2: #29292a; --bg3: #353537; --paper: #232325;
   --accent: #ebebef; --accent2: #fafafa;
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root { transition: --sky var(--reveal), --mist var(--reveal), --shade var(--reveal); }
 }
 :root {
   --focus: var(--accent);
@@ -171,7 +185,7 @@ input[type=checkbox] { accent-color: var(--accent); }
 .tint-choice[aria-pressed=true] { color: var(--fg); font-weight: 600; }
 .swatch {
   display: grid; place-items: center; height: 32px; width: 32px; border-radius: 50%;
-  color: #302926; background: var(--sample);
+  color: #302926; background: linear-gradient(142deg,#ffffff88,#ffffff04 68%), var(--sample);
   box-shadow: inset 0 1px #ffffff90, inset 0 0 0 1px #20190917, 0 1px 2px var(--cast);
 }
 .swatch[data-color=Linen] { --sample: #f7ce80; }
@@ -186,4 +200,13 @@ input[type=checkbox] { accent-color: var(--accent); }
   .swatch { transition: transform var(--settle); }
   .tint-choice:hover .swatch { transform: translateY(-2px); }
   .tint-choice:active .swatch { transform: scale(.94); }
+}
+
+/* The surrounding desktop controls suppress selection. Vault fields must
+   remain editable in both the floating panel and the API workspace. */
+.vault-dialog input {
+  -webkit-user-select: text;
+  user-select: text;
+  cursor: text;
+  caret-color: var(--fg);
 }

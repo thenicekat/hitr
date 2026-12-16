@@ -16,6 +16,8 @@ Hitr is a local API client for Apple Silicon Macs. Save a request once, run it y
 2. To see an agent make the call, run the [Playground demo](examples/README.md). It starts a local MCP client and an isolated copy of Hitr. No AI subscription required.
 3. Choose **Approval required** for **Playground** and grant five minutes of access. Allow the GET, then review the POST and choose **Allow once** or **Deny**.
 
+Open [**Plugins**](docs/AGENT_ACCESS.md#plugins) to connect GitHub, Grafana, Slack and other hosted services. See [provider setup and permissions](docs/AGENT_ACCESS.md#provider-setup) for required accounts, OAuth registration and scopes. Connections and tool permissions are encrypted in the vault. Unlocking restores access for approved tools when MCP is on.
+
 ## Decide when an agent can send
 
 Environments start with no access. Choose one of two modes for each environment you enable.

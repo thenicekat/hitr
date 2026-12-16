@@ -1,3 +1,4 @@
+mod client;
 use crate::{api, types::*};
 use dioxus::prelude::*;
 use std::future::Future;
@@ -61,6 +62,7 @@ pub(super) fn use_mcp_settings(visible: Memo<bool>, root: Memo<String>) -> McpSe
 #[component]
 pub(super) fn AgentAccess(
     visible: bool,
+    on_plugin: EventHandler<Option<Provider>>,
     calls: Signal<Vec<AgentCall>>,
     mut show_activity: Signal<bool>,
     vault_locked: bool,
@@ -70,8 +72,6 @@ pub(super) fn AgentAccess(
     let settings = use_context::<McpSettings>();
     let mut status = settings.status;
     let saving = settings.saving;
-    let mut config_open = use_signal(|| false);
-    let mut copy_result = use_signal(|| None::<bool>);
 
     let result = status.read();
     let help = result
@@ -150,8 +150,30 @@ pub(super) fn AgentAccess(
                         p { role: "alert", class: "mcp-error", "{error}" }
                     }
                     if enabled.is_some() {
-                        p { id: "mcp-access-scope", class: "mcp-hint", "While the vault is unlocked, all local MCP clients can use saved requests in allowed environments." }
+                        p { id: "mcp-access-scope", class: "mcp-hint", "While the vault is unlocked, all local MCP clients can use enabled plugin tools and saved requests in allowed environments." }
                         if let Some(help) = help {
+                            section { class: "agent-plugins",
+                                strong { "AI agents and computer tools" }
+                                p { class: "mcp-hint", "Each enabled tool is shared with every connected MCP client on this computer." }
+                                button { class: "btn small ghost", onclick: move |_| on_plugin.call(None), "Browse plugins" }
+                                for plugin in help.plugins.iter().filter(|p| p.installed && !p.provider.coming_soon()) {
+                                    {
+                                        let id = plugin.provider;
+                                        rsx! {
+                                            button {
+                                                key: "{id.key()}",
+                                                class: "btn small ghost",
+                                                onclick: move |_| on_plugin.call(Some(id)),
+                                                "{id.name()}"
+                                                if vault_locked { " · Locked" }
+                                                else if plugin.issue.is_some() { " · Needs attention" }
+                                                else if plugin.connected { " · {plugin.enabled} of {plugin.total} enabled" }
+                                                else { " · Reconnect" }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                             details { class:"sharing",
                                 summary { "Sharing and inputs"
                                     small {
@@ -210,58 +232,11 @@ pub(super) fn AgentAccess(
                         }
                     }
                 }
-                if let Some(config) = help.and_then(|help| help.client_config.as_ref()) {
-                    section { class: "mcp-setup", hidden: show_activity(),
-                        div { class: "mcp-config",
-                            div { class: "mcp-config-bar",
-                                button {
-                                    class: "btn mcp-disclosure",
-                                    aria_expanded: *config_open.read(),
-                                    aria_controls: "mcp-config-json",
-                                    onclick: move |_| config_open.toggle(),
-                                    span { class: "mcp-chevron", aria_hidden: "true" }
-                                    "Client configuration"
-                                }
-                                span { class: "mcp-copied", role: "status",
-                                    if *copy_result.read() == Some(true) { "Copied" }
-                                }
-                                button {
-                                    class: "btn mcp-copy",
-                                    aria_label: "Copy configuration",
-                                    title: "Copy configuration",
-                                    onclick: {
-                                        let config = config.clone();
-                                        move |_| {
-                                            let Some(window) = web_sys::window() else {
-                                                copy_result.set(Some(false));
-                                                config_open.set(true);
-                                                return;
-                                            };
-                                            let write = window.navigator().clipboard().write_text(&config);
-                                            spawn(async move {
-                                                let copied = JsFuture::from(write).await.is_ok();
-                                                copy_result.set(Some(copied));
-                                                if !copied {
-                                                    config_open.set(true);
-                                                }
-                                            });
-                                        }
-                                    },
-                                    span { class: "copy-icon", aria_hidden: "true" }
-                                }
-                            }
-                            pre {
-                                id: "mcp-config-json",
-                                class: "mcp-snippet",
-                                hidden: !*config_open.read(),
-                                tabindex: "0",
-                                "{config}"
-                            }
+                if !show_activity() {
+                    if let Some(help) = help {
+                        if let Some(config) = &help.client_config {
+                            client::ClientSetup { config: config.clone(), codex: help.codex_config.clone() }
                         }
-                        if *copy_result.read() == Some(false) {
-                            p { role: "alert", class: "mcp-error", "Copy failed. Select the JSON to copy it manually." }
-                        }
-                        p { class: "mcp-hint", "Paste into your MCP client’s settings, then restart the client." }
                     }
                 }
                 div { hidden: show_activity(), {children} }

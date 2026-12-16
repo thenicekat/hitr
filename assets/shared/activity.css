@@ -7,7 +7,7 @@
 .agent-operation { font-size: 13px; }
 .agent-operation strong { font-weight: 600; }
 .agent-method { font: 600 11px ui-monospace, Menlo, monospace; color: var(--post); }
-.agent-method[data-method="GET"], .agent-success { color: var(--ok); }
+.agent-method:is([data-method="GET"],[data-method="READ"]), .agent-success { color: var(--ok); }
 .agent-method[data-method="DELETE"], .agent-error { color: var(--danger); }
 .agent-result { text-align: right; font-variant-numeric: tabular-nums; flex: none; }
 .agent-result strong { display: inline-block; background: color-mix(in srgb,currentColor 10%,var(--bg)); border-radius: 6px; padding: 3px 7px; text-transform: capitalize; }

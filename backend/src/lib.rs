@@ -31,6 +31,9 @@ mod notes_store;
 mod notes_window;
 mod openapi;
 mod paths;
+#[path = "../../shared/plugins.rs"]
+mod plugin_types;
+use plugin_types::{GroupChange, PluginTool, Provider, SignIn};
 mod recovery;
 mod updates;
 mod vault;
@@ -170,14 +173,9 @@ fn mcp_help(state: State<'_, AppState>) -> serde_json::Value {
         let executable = std::env::current_exe()
             .ok()
             .and_then(|path| path.into_os_string().into_string().ok());
-        let client_config = executable.map(|command| {
-            serde_json::to_string_pretty(&serde_json::json!({
-                "mcpServers": {
-                    "hitr": { "command": command, "args": ["mcp"] }
-                }
-            }))
-            .expect("Hitr MCP client configuration is serializable")
-        });
+        let (client_config, codex_config) = executable
+            .map(|path| mcp::client_configs(&path, std::env::var("HITR_DATA_DIR").ok().as_deref()))
+            .unzip();
         let collection_root = get_root(state.clone());
         let grants = state.mcp_access.allowed_envs();
         serde_json::json!({
@@ -188,6 +186,8 @@ fn mcp_help(state: State<'_, AppState>) -> serde_json::Value {
             "collection_root": collection_root,
             "allowed_envs": grants.as_ref().ok().cloned().unwrap_or_default(),
             "allowed_envs_error": grants.err(),
+            "plugins": state.mcp_access.plugins.status(),
+            "codex_config": codex_config,
             "client_config": client_config
         })
     }
@@ -263,6 +263,205 @@ fn set_mcp_env_access(
     }
 }
 
+fn plugin_window(window: &tauri::WebviewWindow) -> Result<(), String> {
+    if window.label() == "main" {
+        Ok(())
+    } else {
+        Err("Open Plugins in the API workspace.".into())
+    }
+}
+
+#[tauri::command]
+async fn connect_plugin(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+    provider: Provider,
+    method: SignIn,
+    account: Option<String>,
+    token: Option<String>,
+    options: Option<plugin_types::BrowserOptions>,
+) -> Result<(), String> {
+    let token = token.map(SecretString::from);
+    plugin_window(&window)?;
+    #[cfg(unix)]
+    {
+        state
+            .mcp_access
+            .plugins
+            .connect(
+                window.app_handle(),
+                provider,
+                method,
+                account,
+                token,
+                options,
+            )
+            .await
+            .map_err(str::to_owned)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (state, provider, method, account, token, options);
+        Err("MCP is unavailable on this platform.".into())
+    }
+}
+
+#[tauri::command]
+async fn refresh_plugin(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+    provider: Provider,
+    revision: u32,
+) -> Result<(), String> {
+    plugin_window(&window)?;
+    #[cfg(unix)]
+    {
+        state
+            .mcp_access
+            .plugins
+            .refresh(provider, revision)
+            .await
+            .map_err(str::to_owned)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (state, provider, revision);
+        Err("MCP is unavailable on this platform.".into())
+    }
+}
+
+#[tauri::command]
+fn plugin_tools(
+    window: tauri::WebviewWindow,
+    state: State<AppState>,
+    provider: Provider,
+) -> Result<Vec<PluginTool>, String> {
+    plugin_window(&window)?;
+    #[cfg(unix)]
+    {
+        Ok(state.mcp_access.plugins.tools(provider))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (state, provider);
+        Ok(vec![])
+    }
+}
+
+#[tauri::command]
+fn github_device_code(
+    window: tauri::WebviewWindow,
+    state: State<AppState>,
+) -> Result<Option<String>, String> {
+    plugin_window(&window)?;
+    #[cfg(unix)]
+    {
+        Ok(state.mcp_access.plugins.device_code())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = state;
+        Ok(None)
+    }
+}
+
+#[tauri::command]
+async fn github_accounts(window: tauri::WebviewWindow) -> Result<Vec<String>, String> {
+    plugin_window(&window)?;
+    #[cfg(unix)]
+    {
+        mcp::plugins::github::accounts()
+            .await
+            .map_err(str::to_owned)
+    }
+    #[cfg(not(unix))]
+    {
+        Ok(vec![])
+    }
+}
+
+#[tauri::command]
+async fn set_plugin_tool(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+    provider: Provider,
+    name: String,
+    enabled: bool,
+    revision: u32,
+    confirmed: bool,
+) -> Result<(), String> {
+    plugin_window(&window)?;
+    #[cfg(unix)]
+    {
+        state
+            .mcp_access
+            .plugins
+            .set_tool(provider, name, enabled, revision, confirmed)
+            .map_err(str::to_owned)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (state, provider, name, enabled, revision, confirmed);
+        Err("MCP is unavailable on this platform.".into())
+    }
+}
+
+#[tauri::command]
+async fn set_plugin_group(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+    provider: Provider,
+    change: GroupChange,
+) -> Result<(), String> {
+    plugin_window(&window)?;
+    #[cfg(unix)]
+    {
+        state
+            .mcp_access
+            .plugins
+            .set_group(provider, change)
+            .map_err(str::to_owned)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (state, provider, change);
+        Err("MCP is unavailable on this platform.".into())
+    }
+}
+
+#[tauri::command]
+async fn disconnect_plugin(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+    provider: Provider,
+    remove: bool,
+    cancel: Option<bool>,
+) -> Result<(), String> {
+    plugin_window(&window)?;
+    #[cfg(unix)]
+    {
+        if cancel == Some(true) {
+            state.mcp_access.plugins.cancel(provider);
+            return Ok(());
+        }
+        if remove {
+            return state
+                .mcp_access
+                .plugins
+                .remove(provider)
+                .map_err(str::to_owned);
+        }
+        state
+            .mcp_access
+            .plugins
+            .disconnect(provider)
+            .map_err(str::to_owned)?;
+    }
+    #[cfg(not(unix))]
+    let _ = (state, provider, remove, cancel);
+    Ok(())
+}
+
 #[tauri::command]
 fn set_mcp_enabled(
     app: AppHandle,
@@ -293,6 +492,7 @@ async fn vault_unlock(
     state: State<'_, AppState>,
     password: String,
 ) -> Result<(), String> {
+    let epoch = *state.vault.transition.lock().unwrap();
     let secret = SecretString::from(password);
     let password_for_worker = secret.clone();
     let data = tokio::task::spawn_blocking(move || {
@@ -304,24 +504,42 @@ async fn vault_unlock(
     })
     .await
     .map_err(|_| "Vault unlock task failed.".to_string())??;
+    let transition = state.vault.transition.lock().unwrap();
+    if *transition != epoch {
+        return Err("Vault locked during unlock.".into());
+    }
     let mut cache = state.vault.cache.lock().unwrap();
+    if state.vault.password.lock().unwrap().is_some() {
+        return Ok(());
+    }
     *state.vault.password.lock().unwrap() = Some(secret);
     *cache = data;
     state
         .vault
         .last_used
         .store(http::now_ms(), std::sync::atomic::Ordering::Relaxed);
+    drop(cache);
+    #[cfg(unix)]
+    for provider in state.mcp_access.plugins.unlocked(state.vault.clone()) {
+        let access = state.mcp_access.clone();
+        tauri::async_runtime::spawn(async move {
+            let _ = access.plugins.restore(provider).await;
+        });
+    }
     let _ = app.emit("vault-unlocked", ());
     Ok(())
 }
 
 #[tauri::command]
 fn vault_lock(app: AppHandle, state: State<AppState>) {
+    let mut transition = state.vault.transition.lock().unwrap();
+    *transition = transition.wrapping_add(1);
     let mut cache = state.vault.cache.lock().unwrap();
     *state.vault.password.lock().unwrap() = None;
     *cache = None;
+    drop(cache);
     #[cfg(unix)]
-    state.mcp_access.revoke();
+    state.mcp_access.lock_session();
     let _ = app.emit("vault-locked", ());
 }
 
@@ -1286,12 +1504,25 @@ pub fn run() {
                         .last_used
                         .load(std::sync::atomic::Ordering::Relaxed);
                     if http::now_ms().saturating_sub(last) > 15 * 60 * 1000 {
+                        let mut transition = state.vault.transition.lock().unwrap();
+                        if http::now_ms().saturating_sub(
+                            state
+                                .vault
+                                .last_used
+                                .load(std::sync::atomic::Ordering::Relaxed),
+                        ) <= 15 * 60 * 1000
+                        {
+                            continue;
+                        }
                         let mut cache = state.vault.cache.lock().unwrap();
                         let mut password = state.vault.password.lock().unwrap();
                         if password.take().is_some() {
+                            *transition = transition.wrapping_add(1);
                             *cache = None;
+                            drop(password);
+                            drop(cache);
                             #[cfg(unix)]
-                            state.mcp_access.revoke();
+                            state.mcp_access.lock_session();
                             let _ = handle.emit("vault-locked", ());
                         }
                     }
@@ -1323,6 +1554,14 @@ pub fn run() {
             mcp_activity,
             decide_mcp_request,
             set_mcp_enabled,
+            refresh_plugin,
+            connect_plugin,
+            disconnect_plugin,
+            set_plugin_tool,
+            set_plugin_group,
+            plugin_tools,
+            github_device_code,
+            github_accounts,
             set_mcp_env_access,
             set_mcp_full_response,
             set_mcp_allow_json_body,

@@ -104,6 +104,111 @@ pub async fn mcp_help() -> Result<McpHelp, String> {
     call("mcp_help", Empty {}).await
 }
 
+pub async fn connect_plugin(
+    provider: Provider,
+    method: SignIn,
+    account: Option<String>,
+    token: Option<String>,
+    options: Option<BrowserOptions>,
+) -> Result<(), String> {
+    #[derive(Serialize)]
+    struct Args {
+        options: Option<BrowserOptions>,
+        provider: Provider,
+        method: SignIn,
+        account: Option<String>,
+        token: Option<String>,
+    }
+    call_unit(
+        "connect_plugin",
+        Args {
+            provider,
+            method,
+            account,
+            token,
+            options,
+        },
+    )
+    .await
+}
+pub async fn refresh_plugin(provider: Provider, revision: u32) -> Result<(), String> {
+    #[derive(Serialize)]
+    struct Args {
+        provider: Provider,
+        revision: u32,
+    }
+    call_unit("refresh_plugin", Args { provider, revision }).await
+}
+pub async fn plugin_tools(provider: Provider) -> Result<Vec<PluginTool>, String> {
+    #[derive(Serialize)]
+    struct Args {
+        provider: Provider,
+    }
+    call("plugin_tools", Args { provider }).await
+}
+pub async fn github_accounts() -> Result<Vec<String>, String> {
+    call("github_accounts", Empty {}).await
+}
+pub async fn github_device_code() -> Result<Option<String>, String> {
+    call("github_device_code", Empty {}).await
+}
+pub async fn set_plugin_tool(
+    provider: Provider,
+    name: String,
+    enabled: bool,
+    revision: u32,
+    confirmed: bool,
+) -> Result<(), String> {
+    #[derive(Serialize)]
+    struct Args {
+        provider: Provider,
+        name: String,
+        enabled: bool,
+        revision: u32,
+        confirmed: bool,
+    }
+    call_unit(
+        "set_plugin_tool",
+        Args {
+            provider,
+            name,
+            enabled,
+            revision,
+            confirmed,
+        },
+    )
+    .await
+}
+pub async fn set_plugin_group(provider: Provider, change: GroupChange) -> Result<(), String> {
+    #[derive(Serialize)]
+    struct Args {
+        provider: Provider,
+        change: GroupChange,
+    }
+    call_unit("set_plugin_group", Args { provider, change }).await
+}
+pub async fn disconnect_plugin(
+    provider: Provider,
+    remove: bool,
+    cancel: bool,
+) -> Result<(), String> {
+    #[derive(Serialize)]
+    struct Args {
+        provider: Provider,
+        remove: bool,
+        cancel: bool,
+    }
+    call_unit(
+        "disconnect_plugin",
+        Args {
+            provider,
+            remove,
+            cancel,
+        },
+    )
+    .await
+}
+
 pub async fn set_mcp_enabled(enabled: bool) -> Result<(), String> {
     #[derive(Serialize)]
     struct Args {

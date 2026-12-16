@@ -11,6 +11,7 @@ mod agent_access;
 mod environments;
 mod imports;
 mod json_tree;
+mod plugins;
 mod request_editor;
 
 use crate::api;
@@ -180,6 +181,7 @@ enum Modal {
 enum Page {
     Requests,
     AgentAccess,
+    Plugins,
     Notes,
 }
 
@@ -188,6 +190,7 @@ impl Page {
         match self {
             Self::Requests => ("requests", "Requests", Symbol::File),
             Self::AgentAccess => ("agent-access", "Agent Access & Environments", Symbol::Agent),
+            Self::Plugins => ("plugins", "Plugins", Symbol::Plugins),
             Self::Notes => ("notes", "Notes", Symbol::Notes),
         }
     }
@@ -288,6 +291,12 @@ pub fn App() -> Element {
     let mut collection_menu = use_signal(|| false);
     let calls = crate::activity::use_activity();
     let waiting = crate::activity::pending(&calls.read());
+    let mut plugin_page = use_signal(|| None::<Provider>);
+    let plugins_visible = use_memo(move || page() == Page::Plugins);
+    let open_plugins = use_callback(move |target: Option<Provider>| {
+        plugin_page.set(target);
+        page.set(Page::Plugins);
+    });
     let mut show_activity = use_signal(|| false);
     let open_agent_access = use_callback(move |()| {
         let has_pending = crate::activity::pending(&calls.peek()) > 0;
@@ -943,7 +952,7 @@ pub fn App() -> Element {
                             kbd { "⌘K" }
                         }
                         div { class: "workspace-tabs", role: "tablist", aria_label: "API workspace",
-                            for tab in [Page::Requests, Page::AgentAccess, Page::Notes] {
+                            for tab in [Page::Requests, Page::AgentAccess, Page::Plugins, Page::Notes] {
                                 {
                                     let (id, label, icon) = tab.tab();
                                     let selected = page() == tab;
@@ -956,8 +965,8 @@ pub fn App() -> Element {
                                             aria_selected: selected,
                                             aria_controls: "workspace-{id}",
                                             tabindex: if selected { "0" } else { "-1" },
-                                            aria_label: (tab == Page::AgentAccess && waiting > 0)
-                                                .then(|| format!("{label}, {waiting} pending")),
+                                            aria_label: if tab == Page::AgentAccess && waiting > 0 {format!("{label}, {waiting} pending")} else {label.to_owned()},
+                                            title: label,
                                             onclick: move |_| {
                                                 if tab == Page::AgentAccess {
                                                     open_agent_access.call(());
@@ -969,7 +978,7 @@ pub fn App() -> Element {
                                                 }
                                             },
                                             Icon { symbol: icon }
-                                            "{label}"
+                                            span { class: "workspace-tab-label", "{label}" }
                                             if tab == Page::AgentAccess && waiting > 0 {
                                                 span { class: "workspace-pending", aria_hidden: "true", "{waiting}" }
                                             }
@@ -1120,7 +1129,16 @@ pub fn App() -> Element {
                             on_toast: move |message| toast.set(Some(message)),
                         }
                     }
+                    plugins::Plugins {
+                        visible: plugins_visible,
+                        page: plugin_page,
+                        locked: vault_locked(),
+                        on_back: move |_| page.set(Page::Requests),
+                        on_unlock: move |_| unlocking.set(true),
+                        on_toast: move |message| toast.set(Some(message)),
+                    }
                     AgentAccess {
+                        on_plugin: open_plugins,
                         visible: page() == Page::AgentAccess,
                         calls,
                         show_activity,
@@ -1168,6 +1186,7 @@ pub fn App() -> Element {
                             Command::OpenApi => modal.set(Modal::ImportOpenApi),
                             Command::Environments => open_environments.call(()),
                             Command::Settings => settings.set(true),
+                            Command::Plugins(target) => open_plugins.call(target),
                             Command::Agent => open_agent_access.call(()),
                             Command::Copy(id, format) => {
                                 let request = if draft.peek().id == id {
@@ -1392,7 +1411,7 @@ pub(crate) fn UnlockModal(
 
     rsx! {
         div { class: "modal-bg",
-            div { class: "modal",
+            div { class: "modal vault-dialog",
                 h3 {
                     if exists {
                         "Unlock credentials"
@@ -1407,11 +1426,15 @@ pub(crate) fn UnlockModal(
                         "Choose a password for encrypted credential storage. Keep it somewhere safe: a forgotten password cannot be recovered. Notes and public requests work without unlocking."
                     }
                 }
-                label { "Password" }
+                label { r#for: "vault-password", "Password" }
                 input {
+                    id: "vault-password",
                     autofocus: true,
+                    autocomplete: if exists { "current-password" } else { "new-password" },
                     r#type: "password",
-                    value: "{password}",
+                    onmounted: move |el| async move {
+                        let _ = el.data().set_focus(true).await;
+                    },
                     oninput: move |e| password.set(e.value()),
                     onkeydown: move |e| {
                         if e.key() == Key::Enter && exists {
@@ -1420,10 +1443,11 @@ pub(crate) fn UnlockModal(
                     },
                 }
                 if !exists {
-                    label { "Confirm password" }
+                    label { r#for: "vault-confirm", "Confirm password" }
                     input {
+                        id: "vault-confirm",
+                        autocomplete: "new-password",
                         r#type: "password",
-                        value: "{confirm}",
                         oninput: move |e| confirm.set(e.value()),
                         onkeydown: move |e| {
                             if e.key() == Key::Enter {
@@ -1433,7 +1457,7 @@ pub(crate) fn UnlockModal(
                     }
                 }
                 if let Some(e) = err.read().as_ref() {
-                    div { class: "error", "{e}" }
+                    div { class: "error", role: "alert", "{e}" }
                 }
                 div { class: "modal-actions",
                     button {

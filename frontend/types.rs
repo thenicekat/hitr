@@ -174,8 +174,14 @@ pub struct FiredResponse {
     pub warning: Option<String>,
 }
 
+#[path = "../shared/plugins.rs"]
+mod plugin_types;
+pub use plugin_types::*;
+
 #[derive(Clone, Deserialize)]
 pub struct McpHelp {
+    #[serde(default)]
+    pub plugins: Vec<PluginStatus>,
     #[serde(default)]
     pub full_response: bool,
     #[serde(default)]
@@ -185,6 +191,7 @@ pub struct McpHelp {
     pub status: McpStatus,
     pub enabled: bool,
     pub client_config: Option<String>,
+    pub codex_config: Option<String>,
     #[serde(default)]
     pub allowed_envs: std::collections::BTreeMap<String, McpGrant>,
     #[serde(default)]
@@ -239,6 +246,7 @@ pub struct AgentCall {
     pub environment: String,
     pub started: u64,
     pub phase: String,
+    pub failure: Option<String>,
     pub status: Option<u16>,
     pub latency: Option<u64>,
     pub review: Option<String>,

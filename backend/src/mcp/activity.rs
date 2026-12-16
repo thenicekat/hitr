@@ -32,6 +32,8 @@ struct Entry {
     started: u64,
     phase: Phase,
     status: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    failure: Option<&'static str>,
     latency: Option<u64>,
     review: Option<String>,
     #[serde(skip)]
@@ -90,6 +92,16 @@ impl Activity {
     ) -> (Call<'_>, Option<oneshot::Receiver<bool>>) {
         let method = request.method().as_str();
         let review = (mode == McpMode::ApprovalRequired).then(|| preview(request, secrets));
+        self.record(method, name, environment, review)
+    }
+
+    pub(super) fn record(
+        &self,
+        method: &str,
+        name: &str,
+        environment: &str,
+        review: Option<String>,
+    ) -> (Call<'_>, Option<oneshot::Receiver<bool>>) {
         let (decision, response) = if review.is_some() {
             let (tx, rx) = oneshot::channel();
             (Some(tx), Some(rx))
@@ -111,6 +123,7 @@ impl Activity {
                 Phase::Sending
             },
             status: None,
+            failure: None,
             latency: None,
             review,
             decision,
@@ -162,16 +175,40 @@ pub(super) struct Call<'a> {
 }
 
 impl Call<'_> {
+    // Only static, adapter-authored messages reach activity. The upstream
+    // result, request data and account credentials never enter diagnostics.
+    pub(super) fn plugin_result(&mut self, failure: Option<&'static str>, elapsed: Duration) {
+        self.finish(
+            if failure.is_some() {
+                Phase::Failed
+            } else {
+                Phase::Complete
+            },
+            None,
+            Some(elapsed.as_millis() as u64),
+            failure,
+        );
+    }
+
     pub(super) fn update(&mut self, phase: Phase, result: Option<(u16, u64)>) {
+        self.finish(phase, result.map(|r| r.0), result.map(|r| r.1), None)
+    }
+
+    fn finish(
+        &mut self,
+        phase: Phase,
+        status: Option<u16>,
+        latency: Option<u64>,
+        failure: Option<&'static str>,
+    ) {
         let mut log = self.activity.log.lock().unwrap();
         if let Some(row) = log.entries.iter_mut().find(|row| row.id == self.id) {
             row.phase = phase;
             row.review = None;
             row.decision = None;
-            if let Some((status, latency)) = result {
-                row.status = Some(status);
-                row.latency = Some(latency);
-            }
+            row.status = status;
+            row.latency = latency;
+            row.failure = failure;
         }
         self.finished = phase != Phase::Sending;
         let mut completed = 0;

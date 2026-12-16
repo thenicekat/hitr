@@ -1,0 +1,343 @@
+// Run after dx build --platform web. Only the ephemeral fixture origin is reachable.
+const http = require('node:http');
+const fs = require('node:fs');
+const { chromium } = require('playwright');
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const build = process.env.CATALOG_RELEASE ? 'release' : 'debug';
+const root = path.resolve(
+  __dirname,
+  '../target/dx/hitr-ui',
+  build,
+  'web/public',
+);
+
+const providers = [
+  'github',
+  'grafana',
+  'vercel',
+  'netlify',
+  'slack',
+  'notion',
+  'granola',
+  'fireflies',
+  'todoist',
+  'dropbox',
+  'canva',
+  'stripe',
+  'klaviyo',
+  'wix',
+  'webflow',
+  'linear',
+  'atlassian',
+  'monday',
+  'airtable',
+  'clickup',
+  'amplitude',
+  'posthog',
+  'semrush',
+  'gmail',
+  'googlecalendar',
+  'googledrive',
+  'outlookcalendar',
+  'outlookemail',
+];
+
+// Stream uncompressed debug WASM directly. Passing it through route.fulfill
+// can exceed the browser's protocol message limit after base64 encoding.
+function fixtureServer() {
+  const types = {
+    '.html': 'text/html', '.js': 'text/javascript',
+    '.css': 'text/css', '.wasm': 'application/wasm',
+  };
+  return http.createServer((req, res) => {
+    const pathname = new URL(req.url, 'http://127.0.0.1').pathname;
+    const file = path.resolve(root, '.' + (pathname === '/' ? '/index.html' : pathname));
+    const type = types[path.extname(file)];
+    if (req.method !== 'GET' || !file.startsWith(root + path.sep) || !type) {
+      res.writeHead(404).end();
+      return;
+    }
+    res.setHeader('Content-Type', type);
+    fs.createReadStream(file).on('error', () => res.writeHead(404).end()).pipe(res);
+  });
+}
+
+async function run() {
+  const browser = await chromium.launch({
+    channel: 'chromium',
+    headless: true,
+  });
+  const server = fixtureServer();
+  try {
+    await new Promise((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(0, '127.0.0.1', resolve);
+    });
+    const origin = 'http://127.0.0.1:' + server.address().port;
+    const page = await browser.newPage({
+      viewport: { width: 1440, height: 800 },
+      colorScheme: build === 'release' ? 'dark' : 'light',
+      serviceWorkers: 'block',
+    });
+    page.setDefaultTimeout(4500);
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.route('**/*', (route) =>
+      new URL(route.request().url()).origin === origin ? route.continue() : route.abort()
+    );
+    await page.addInitScript((providers) => {
+      const plugins = providers.map((provider) => ({
+        provider,
+        connected: false,
+        installed: false,
+        account: null,
+        enabled: 0,
+        total: 0,
+        revision: 1,
+        browser: true,
+        configured: false,
+        write_scope: true,
+        cli: false,
+      }));
+      window.pluginFixtures = plugins;
+      window.__TAURI__ = {
+        event: { listen: async () => () => {} },
+        core: {
+          invoke: async (cmd, a = {}) => {
+            const p = plugins.find((x) => x.provider === a?.provider);
+            switch (cmd) {
+              case 'load':
+                return {
+                  root: '/fixture',
+                  default_root: '/fixture',
+                  requests: [],
+                  envs: [],
+                  warnings: [],
+                };
+              case 'load_notes_preferences':
+                return { follow_system: true, tint: 'Graphite' };
+              case 'vault_status':
+                return { exists: true, unlocked: true };
+              case 'mcp_help':
+                return {
+                  plugins,
+                  status: { state: 'ready' },
+                  enabled: true,
+                  client_config: '{"mcpServers":{}}',
+                  codex_config: '[mcp_servers.hitr]',
+                };
+              case 'mcp_activity':
+                return [];
+              case 'connect_plugin':
+                if (a.method === 'browser') {
+                  const named = /^(google|outlook|gmail|slack)/.test(
+                    a.provider,
+                  );
+                  if (a.options?.register === named || a.options.write)
+                    throw 'Unexpected consent';
+                  if (named && !a.options.client_id) throw 'Missing client ID';
+                  if (a.options.editors !== (a.provider === 'googledrive'))
+                    throw 'Editors mismatch';
+                }
+                if (
+                  a.provider === 'slack' &&
+                  a.method === 'browser' &&
+                  (a.options?.client_id !== '1.2' || a.options.write)
+                )
+                  throw 'Consent mismatch';
+                if (a.token === 'bad') throw 'Fixture authorization failed';
+                Object.assign(p, {
+                  connected: true,
+                  installed: true,
+                  total: 2,
+                  account: 'demo',
+                });
+                break;
+              case 'plugin_tools':
+                return ['read', 'full'].map((kind) => ({
+                  kind,
+                  enabled: kind === 'read' && !!p.enabled,
+                  name: p.provider + '_' + kind,
+                  description: 'Fixture tool',
+                }));
+              case 'set_plugin_tool':
+                p.enabled = Number(a.enabled);
+                p.revision++;
+                break;
+              case 'refresh_plugin':
+                p.revision++;
+                break;
+              case 'disconnect_plugin':
+                Object.assign(p, {
+                  connected: false,
+                  installed: !a.remove,
+                  enabled: 0,
+                  total: 0,
+                  account: null,
+                });
+                break;
+              default:
+                return {};
+            }
+          },
+        },
+      };
+    }, providers);
+    await page.goto(origin);
+    try {
+      const pluginsTab = page.getByRole('tab', { name: 'Plugins', exact: true });
+      await pluginsTab.click();
+      assert.equal(await pluginsTab.getAttribute('aria-selected'), 'true');
+      assert.equal(await page.locator('#workspace-requests').isVisible(), false);
+      await page.locator('.plugin-back').click();
+      await page.locator('#workspace-requests:visible').waitFor();
+      await pluginsTab.click();
+      await page.locator('[data-plugin=github]').waitFor();
+      const items = page.locator('.catalog-item');
+      assert.deepEqual(
+        await items.evaluateAll((rows) => rows.map((r) => r.dataset.plugin)),
+        providers,
+      );
+      const [left, right] = await Promise.all([
+        items.first().boundingBox(),
+        items.nth(1).boundingBox(),
+      ]);
+      assert.equal(left.y, right.y);
+      await page
+        .locator(
+          'html[data-theme=' + (build === 'release' ? 'dark' : 'light') + ']',
+        )
+        .waitFor();
+      const tabs = page.locator('.window-tools .workspace-tabs [role=tab]');
+      assert.deepEqual(
+        await tabs.evaluateAll((nodes) => nodes.map((tab) => tab.getAttribute('aria-controls'))),
+        ['workspace-requests', 'workspace-agent-access', 'workspace-plugins', 'workspace-notes'],
+      );
+      const frame = await page.locator('.app').evaluate(
+        (app) => getComputedStyle(app, '::before').backgroundImage,
+      );
+      assert.match(frame, /^linear-gradient\(153deg, .* 58%, /);
+      if (process.env.CATALOG_CAPTURE)
+        await page.screenshot({ path: process.env.CATALOG_CAPTURE });
+      const search = page.getByPlaceholder('Search plugins');
+      await search.fill('grafana');
+      await page.locator('.catalog-item').first().waitFor();
+      await page.waitForFunction(
+        () => document.querySelectorAll('.catalog-item').length === 1,
+      );
+      assert.equal(await items.first().getAttribute('data-plugin'), 'grafana');
+      await search.fill('no-plugins-here');
+      await page.getByText('No matching plugins').waitFor();
+      await page.getByText('Browse plugins', { exact: true }).click();
+      const filter = page.getByLabel('Filter by category');
+      await filter.selectOption('Coming soon');
+      await page.waitForFunction(
+        () => document.querySelectorAll('.catalog-item').length === 5,
+      );
+      assert.equal(await page.locator('.catalog-item:disabled').count(), 5);
+      await filter.selectOption('');
+      await page.getByTitle('Refresh plugins').click();
+      await page.evaluate(() => Object.assign(window.pluginFixtures.find(p => p.provider === 'grafana'), {
+        installed: true, saved: true, reauthenticate: true, issue: 'Sign in again.'
+      }));
+      await page.getByTitle('Refresh plugins').click();
+      await page.locator('[data-plugin=grafana]').getByText('Sign in again').click();
+      await page.getByText('Sign in again.', {exact:true}).waitFor();
+      assert.equal(await page.getByText('Retry connection').count(), 0);
+      assert.equal(await page.locator('.plugin-tool').count(), 0);
+      await page.evaluate(() => Object.assign(window.pluginFixtures.find(p => p.provider === 'grafana'), {
+        installed: false, saved: false, reauthenticate: false, issue: null
+      }));
+      await page.locator('.plugin-back').click();
+      await page.locator('[data-plugin=github]').click();
+      await page.getByText('Continue in browser').waitFor();
+      await page
+        .getByText('Use a personal access token', { exact: true })
+        .click();
+      await page.locator('#github-token').fill('demo');
+      await page.getByText('Connect GitHub', { exact: true }).click();
+      await page.getByTitle('Refresh GitHub tools').waitFor();
+      await page.locator('.plugin-back').click();
+      await page
+        .locator('.catalog-tabs button')
+        .filter({ hasText: 'Manage' })
+        .click();
+      await page.waitForFunction(
+        () => document.querySelectorAll('.catalog-item').length === 1,
+      );
+      await page.getByTitle('Show available plugins').click();
+      await page.locator('[data-plugin=gmail]').waitFor();
+      assert.equal(await page.locator('[data-plugin=github]').count(), 0);
+      await page.getByTitle('Show available plugins').click();
+      await page.setViewportSize({ width: 840, height: 690 });
+      for (const provider of providers.filter((p) => p !== 'github' && !/^(gmail|google|outlook)/.test(p))) {
+        await page.locator('[data-plugin=' + provider + ']').click();
+        if (provider === 'grafana' || provider === 'slack') {
+          await page.locator('.token-alternative summary').click();
+          if (provider === 'grafana')
+            await page.locator('#instance-url').fill('https://fixture.invalid');
+          const token = page.locator('#provider-token');
+          assert.equal(await token.getAttribute('type'), 'password');
+          await token.fill('bad');
+          await page.locator('form.plugin-token button').click();
+          await page.getByText('Fixture authorization failed').waitFor();
+          assert.equal(await token.inputValue(), '');
+        }
+        if (/^(google|outlook|gmail|slack)/.test(provider)) {
+          await page.locator('#public-client').fill('1.2');
+        } else {
+          await page.getByText(/may register HITR/).waitFor();
+        }
+        if (provider === 'googledrive')
+          await page.getByText('Include Docs, Sheets and Slides').click();
+        await page.getByText('Continue in browser').click();
+        if (provider === 'grafana') {
+          await page.getByPlaceholder('Find a tool').fill('missing-entry');
+          await page.getByText('No matching tools.').waitFor();
+          await page.getByPlaceholder('Find a tool').clear();
+        }
+        const switches = page.locator('.plugin-tool [role=switch]');
+        await switches.first().click();
+        await page.locator('.plugin-tool [aria-checked=true]').waitFor();
+        await switches.last().click();
+        await page.locator('.plugin-confirm').getByText('Cancel').click();
+        await page.getByTitle(/^Refresh .* tools$/).click();
+        await page.getByText('Disconnect', { exact: true }).click();
+        await page.locator('.plugin-confirm .plugin-action').click();
+        await page.getByText('Uninstall', { exact: true }).click();
+        await page.locator('.plugin-confirm .plugin-action').click();
+      }
+      await page.locator('#workspace-agent-access-tab').click();
+      await page.getByLabel('Agent configuration format').selectOption('codex');
+      await page.getByText('[mcp_servers.hitr]', { exact: true }).waitFor();
+      await page.getByLabel('Agent configuration format').selectOption('json');
+      await page.getByText('{"mcpServers":{}}', { exact: true }).waitFor();
+      await page
+        .locator('.agent-plugins button')
+        .filter({ hasText: 'GitHub' })
+        .click();
+      await page.getByTitle('Refresh GitHub tools').waitFor();
+      assert.deepEqual(errors, []);
+      console.log(
+        'Plugin browser fixture passed for',
+        providers.length,
+        'providers',
+      );
+    } catch (e) {
+      console.error(errors.slice(0, 3));
+      if (!page.isClosed()) {
+        const text = await page.locator('body').innerText({ timeout: 1000 }).catch(() => '');
+        console.error(text.slice(-900));
+      }
+      throw e;
+    }
+  } finally {
+    server.close();
+    await browser.close();
+  }
+}
+run().catch((e) => {
+  console.error(e.message);
+  process.exitCode = 1;
+});

@@ -35,9 +35,25 @@ use std::sync::Mutex;
 pub struct VaultData {
     // key format: <envName>/<varName>
     pub secrets: BTreeMap<String, String>,
+    // Never expose plugin grants through the request variable namespace.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) plugins: BTreeMap<String, PluginRecord>,
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+pub(crate) struct PluginRecord(pub String);
+
+impl Drop for PluginRecord {
+    fn drop(&mut self) {
+        zeroize::Zeroize::zeroize(&mut self.0);
+    }
 }
 
 pub struct VaultState {
+    // Serialize the commit of lock/unlock with gateway suspension and restoration.
+    pub transition: Mutex<u64>,
+    #[cfg(test)]
+    pub test_path: Option<PathBuf>,
     pub password: Mutex<Option<SecretString>>,
     pub cache: Mutex<Option<VaultData>>,
     pub last_used: std::sync::atomic::AtomicU64,
@@ -46,6 +62,9 @@ pub struct VaultState {
 impl Default for VaultState {
     fn default() -> Self {
         Self {
+            transition: Mutex::new(0),
+            #[cfg(test)]
+            test_path: None,
             password: Mutex::new(None),
             cache: Mutex::new(None),
             last_used: std::sync::atomic::AtomicU64::new(crate::http::now_ms()),
@@ -81,7 +100,7 @@ pub fn read_encrypted(password: &SecretString) -> Result<VaultData, String> {
 // up to a fixed memory/CPU ceiling; higher factors stay rejected.
 const MAX_COMPAT_WORK_FACTOR: u8 = 19;
 
-fn decrypt_vault(bytes: &[u8], password: &SecretString) -> Result<VaultData, String> {
+pub(crate) fn decrypt_vault(bytes: &[u8], password: &SecretString) -> Result<VaultData, String> {
     decrypt_vault_with_limit(bytes, password, None)
 }
 
@@ -120,6 +139,7 @@ fn decrypt_vault_with_limit(
         | age::DecryptError::InvalidMac => "Wrong password or corrupt vault.".to_string(),
         other => format!("Could not unlock vault: {other}"),
     })?;
+    let plaintext = zeroize::Zeroizing::new(plaintext);
     if plaintext.is_empty() {
         return Ok(VaultData::default());
     }
@@ -129,8 +149,15 @@ fn decrypt_vault_with_limit(
 /// Encrypt and write the vault. Uses tmp+rename for atomicity — a crash
 /// mid-write cannot leave a partially-written vault.
 pub fn write_encrypted(password: &SecretString, data: &VaultData) -> Result<(), String> {
-    let path = vault_path()?;
-    let plaintext = serde_json::to_vec(data).map_err(|e| e.to_string())?;
+    write_at(vault_path()?, password, data)
+}
+
+pub(crate) fn write_at(
+    path: PathBuf,
+    password: &SecretString,
+    data: &VaultData,
+) -> Result<(), String> {
+    let plaintext = zeroize::Zeroizing::new(serde_json::to_vec(data).map_err(|e| e.to_string())?);
     let encryptor = age::Encryptor::with_user_passphrase(password.clone());
     let mut buf = Vec::new();
     let mut writer = encryptor
@@ -139,9 +166,11 @@ pub fn write_encrypted(password: &SecretString, data: &VaultData) -> Result<(), 
     writer.write_all(&plaintext).map_err(|e| e.to_string())?;
     writer.finish().map_err(|e| e.to_string())?;
 
-    let tmp = path.with_extension("age.tmp");
-    std::fs::write(&tmp, &buf).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, &path).map_err(|e| e.to_string())?;
+    let mut tmp = tempfile::NamedTempFile::new_in(path.parent().ok_or("Missing vault directory")?)
+        .map_err(|e| e.to_string())?;
+    tmp.write_all(&buf).map_err(|e| e.to_string())?;
+    tmp.as_file().sync_all().map_err(|e| e.to_string())?;
+    tmp.persist(path).map_err(|e| e.error.to_string())?;
     Ok(())
 }
 
