@@ -1,6 +1,6 @@
 //! Provider contracts always terminate at a private TLS fixture.
 use super::*;
-use crate::mcp::tests::{fixture, https_server};
+use crate::mcp::tests::{fixture, https_server, HttpsServer};
 use rmcp::ServerHandler;
 
 fn reply(status: u16, value: Value) -> String {
@@ -10,10 +10,7 @@ fn reply(status: u16, value: Value) -> String {
 pub(super) fn ok(value: Value) -> String {
     reply(200, value)
 }
-fn local(
-    provider: Provider,
-    responses: Vec<String>,
-) -> (Arc<api::Api>, std::thread::JoinHandle<Vec<String>>) {
+fn local(provider: Provider, responses: Vec<String>) -> (Arc<api::Api>, HttpsServer) {
     let (base, cert, requests) = https_server(|_| responses);
     let http = reqwest::Client::builder()
         .no_proxy()

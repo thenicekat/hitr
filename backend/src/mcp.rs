@@ -905,13 +905,32 @@ mod tests {
     use crate::http;
     use tokio::io::{AsyncBufReadExt, BufReader};
 
+    // Vault setup and token rotation can take longer than a network timeout.
+    // Keep accepting while the test owns the fixture, then check every expected request.
+    pub(super) struct HttpsServer {
+        stop: std::sync::mpsc::Sender<()>,
+        thread: std::thread::JoinHandle<Vec<String>>,
+        expected: usize,
+    }
+
+    impl HttpsServer {
+        pub(super) fn join(self) -> Result<Vec<String>, String> {
+            drop(self.stop);
+            let requests = self.thread.join().map_err(|_| "HTTPS fixture panicked")?;
+            if requests.len() != self.expected {
+                return Err(format!(
+                    "expected {} HTTPS requests, received {}",
+                    self.expected,
+                    requests.len()
+                ));
+            }
+            Ok(requests)
+        }
+    }
+
     pub(super) fn https_server(
         responses: impl FnOnce(&str) -> Vec<String>,
-    ) -> (
-        String,
-        reqwest::Certificate,
-        std::thread::JoinHandle<Vec<String>>,
-    ) {
+    ) -> (String, reqwest::Certificate, HttpsServer) {
         use std::io::{BufRead, BufReader, Read, Write};
         let certified = rcgen::generate_simple_self_signed(vec!["127.0.0.1".into()]).unwrap();
         let certificate = reqwest::Certificate::from_der(certified.cert.der()).unwrap();
@@ -930,21 +949,20 @@ mod tests {
         listener.set_nonblocking(true).unwrap();
         let base = format!("https://{}", listener.local_addr().unwrap());
         let responses = responses(&base);
+        let expected = responses.len();
+        let (stop, shutdown) = std::sync::mpsc::channel();
         let thread = std::thread::spawn(move || {
             let mut requests = Vec::new();
             for response in responses {
-                let deadline = Instant::now()
-                    + Duration::from_secs(if std::env::var_os("HITR_BENCH_DIR").is_some() {
-                        900
-                    } else {
-                        20
-                    });
                 let socket = loop {
                     match listener.accept() {
                         Ok((socket, _)) => break socket,
                         Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
-                            assert!(Instant::now() < deadline, "expected HTTPS request");
-                            std::thread::sleep(Duration::from_millis(5));
+                            if let Err(std::sync::mpsc::RecvTimeoutError::Disconnected) =
+                                shutdown.recv_timeout(Duration::from_millis(5))
+                            {
+                                return requests;
+                            }
                         }
                         Err(error) => panic!("accept failed: {error}"),
                     }
@@ -983,7 +1001,24 @@ mod tests {
             }
             requests
         });
-        (base, certificate, thread)
+        (
+            base,
+            certificate,
+            HttpsServer {
+                stop,
+                thread,
+                expected,
+            },
+        )
+    }
+
+    #[test]
+    fn https_fixture_reports_missing_requests_on_join() {
+        let (_, _, server) = https_server(|_| vec![ok_response(), ok_response()]);
+        assert_eq!(
+            server.join().unwrap_err(),
+            "expected 2 HTTPS requests, received 0"
+        );
     }
 
     fn redirect_response(status: &str, location: &str) -> String {
