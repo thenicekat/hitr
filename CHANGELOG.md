@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.5.5 (2026-12-16)
+
+- Make environment rows more compact by showing agent access status beside the variable count.
+- Remove yellow highlighting based on `prod`, `production`, and `live` environment names.
+
 ## 0.5.4 (2026-12-16)
 
 - Add a plugin catalog with persistent connections and provider-specific MCP tools.
