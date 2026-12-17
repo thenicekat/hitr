@@ -28,6 +28,12 @@ pub enum Symbol {
     Rows,
     Close,
     Globe,
+    Link,
+    BulletList,
+    NumberedList,
+    Checkbox,
+    TaskStack,
+    Bell,
     Parameters,
     Headers,
     Braces,
@@ -77,6 +83,14 @@ pub fn Icon(symbol: Symbol) -> Element {
         Rows => "M3 12h18",
         Close => "m6 6 12 12M18 6 6 18",
         Globe => "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM3 12h18M12 3c-5 5-5 13 0 18 5-5 5-13 0-18Z",
+        Link => {
+            "M10 13a5 5 0 0 0 7 .1l3-3a5 5 0 0 0-7-7l-2 2M14 11a5 5 0 0 0-7-.1l-3 3a5 5 0 0 0 7 7l2-2"
+        }
+        BulletList => "M4 6h.1M4 12h.1M4 18h.1M9 6h11M9 12h11M9 18h11",
+        NumberedList => "M4 5h1v5M4 10h2M4 14a1.5 1.5 0 1 1 2 2l-2 3h3M10 7h10M10 17h10",
+        Checkbox => "M6 4h12q2 0 2 2v12q0 2-2 2H6q-2 0-2-2V6q0-2 2-2Z",
+        TaskStack => "M4 4h6v6H4zM4 14h6v6H4zM7 10v4M14 7h6m-6 10h6",
+        Bell => "M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4",
     };
     rsx! {
         svg {

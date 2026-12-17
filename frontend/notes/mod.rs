@@ -1,4 +1,7 @@
-use crate::api;
+use crate::{
+    api,
+    icons::{Icon, Symbol},
+};
 mod onboarding;
 
 use self::onboarding::Onboarding;
@@ -791,92 +794,80 @@ fn NoteEditor(
             class: "format-toolbar",
             role: "toolbar",
             aria_label: "Text formatting and reminders",
-            button {
-                "data-command": "bold",
-                title: "Bold (⌘B)",
-                aria_label: "Bold",
-                strong { "B" }
-            }
-            button {
-                "data-command": "italic",
-                title: "Italic (⌘I)",
-                aria_label: "Italic",
-                em { "I" }
-            }
-            button {
-                "data-command": "underline",
-                title: "Underline (⌘U)",
-                aria_label: "Underline",
-                u { "U" }
-            }
-            button {
-                "data-action": "link",
-                title: "Add or edit a link (⌘K)",
-                aria_label: "Add or edit a link",
-                svg {
-                    width: "15", height: "15", view_box: "0 0 24 24",
-                    fill: "none", stroke: "currentColor", stroke_width: "1.6",
-                    stroke_linecap: "round", stroke_linejoin: "round", "aria-hidden": "true",
-                    path { d: "M10 13a5 5 0 0 0 7 .1l3-3a5 5 0 0 0-7-7l-2 2M14 11a5 5 0 0 0-7-.1l-3 3a5 5 0 0 0 7 7l2-2" }
+            div { class: "format-group", role: "group", aria_label: "Text styles",
+                button {
+                    "data-command": "bold",
+                    title: "Bold (⌘B)",
+                    aria_label: "Bold",
+                    strong { "B" }
+                }
+                button {
+                    "data-command": "italic",
+                    title: "Italic (⌘I)",
+                    aria_label: "Italic",
+                    em { "I" }
+                }
+                button {
+                    "data-command": "underline",
+                    title: "Underline (⌘U)",
+                    aria_label: "Underline",
+                    u { "U" }
+                }
+                button {
+                    "data-action": "link",
+                    title: "Add or edit a link (⌘K)",
+                    aria_label: "Add or edit a link",
+                    Icon { symbol: Symbol::Link }
                 }
             }
-            span { class: "format-separator" }
-            button {
-                "data-command": "formatBlock",
-                "data-value": "h2",
-                title: "Heading",
-                aria_label: "Heading",
-                "H"
+            div { class: "format-group", role: "group", aria_label: "Headings and lists",
+                button {
+                    "data-command": "formatBlock",
+                    "data-value": "h2",
+                    title: "Heading",
+                    aria_label: "Heading",
+                    strong { "H" }
+                }
+                button {
+                    "data-command": "insertUnorderedList",
+                    title: "Bullet list",
+                    aria_label: "Bullet list",
+                    Icon { symbol: Symbol::BulletList }
+                }
+                button {
+                    "data-command": "insertOrderedList",
+                    title: "Numbered list",
+                    aria_label: "Numbered list",
+                    Icon { symbol: Symbol::NumberedList }
+                }
             }
-            button {
-                "data-command": "insertUnorderedList",
-                title: "Bullet list",
-                aria_label: "Bullet list",
-                "• ≡"
-            }
-            button {
-                "data-command": "insertOrderedList",
-                title: "Numbered list",
-                aria_label: "Numbered list",
-                "1. ≡"
-            }
-            span { class: "format-separator" }
-            button {
-                "data-action": "task",
-                title: "Turn this line into a checkbox (⌘⇧L)",
-                aria_label: "Toggle task on this line",
-                "☐"
-            }
-            button {
-                "data-action": "stack",
-                title: "Create a sequence of tasks",
-                aria_label: "Create a task stack",
-                "☐↓"
-            }
-            button {
-                "data-action": "collapse-done",
-                title: if hide_completed { "Show completed tasks" } else { "Hide completed tasks" },
-                aria_label: if hide_completed { "Show completed tasks" } else { "Hide completed tasks" },
-                aria_pressed: "{hide_completed}",
-                disabled: preferences_busy,
-                onclick: move |_| on_toggle_completed.call(()),
-                "✓"
-            }
-            button {
-                "data-action": "remind",
-                title: "Remind me about this line",
-                aria_label: "Remind me about this line",
-                svg {
-                    width: "15",
-                    height: "15",
-                    view_box: "0 0 24 24",
-                    fill: "none",
-                    stroke: "currentColor",
-                    stroke_width: "1.6",
-                    stroke_linecap: "round",
-                    stroke_linejoin: "round",
-                    "aria-hidden": "true",
-                    path { d: "M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4" }
+            div { class: "format-group", role: "group", aria_label: "Tasks and reminders",
+                button {
+                    "data-action": "task",
+                    title: "Turn this line into a checkbox (⌘⇧L)",
+                    aria_label: "Toggle task on this line",
+                    Icon { symbol: Symbol::Checkbox }
+                }
+                button {
+                    "data-action": "stack",
+                    title: "Create a sequence of tasks",
+                    aria_label: "Create a task stack",
+                    Icon { symbol: Symbol::TaskStack }
+                }
+                button {
+                    "data-action": "collapse-done",
+                    title: if hide_completed { "Show completed tasks" } else { "Hide completed tasks" },
+                    aria_label: if hide_completed { "Show completed tasks" } else { "Hide completed tasks" },
+                    aria_pressed: "{hide_completed}",
+                    disabled: preferences_busy,
+                    onclick: move |_| on_toggle_completed.call(()),
+                    Icon { symbol: Symbol::Check }
+                }
+                button {
+                    "data-action": "remind",
+                    title: "Remind me about this line",
+                    aria_label: "Remind me about this line",
+                    Icon { symbol: Symbol::Bell }
                 }
             }
         }
