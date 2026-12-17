@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.5.6 (2026-12-17)
+
+- Open Settings from the top bar and adjust appearance and tint inside Settings.
+- Simplify the Hitr app icon to two tilted outlines.
+- Group formatting, task, and reminder controls in Notes with clearer icons and a toolbar that wraps in narrow windows.
+
 ## 0.5.5 (2026-12-16)
 
 - Make environment rows more compact by showing agent access status beside the variable count.
