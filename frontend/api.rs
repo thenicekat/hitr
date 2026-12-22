@@ -97,24 +97,28 @@ command!(set_mcp_full_response(enabled: bool) -> ());
 command!(set_mcp_allow_json_body<'a>(root: &'a str, enabled: bool) -> ());
 command!(set_mcp_env_access(path: String, mode: Option<McpMode>, minutes: Option<u64>) -> ());
 
-command!(connect_plugin(
-    provider: Provider,
-    method: SignIn,
-    account: Option<String>,
-    token: Option<String>,
-    options: Option<BrowserOptions>,
-) -> ());
+command!(
+    connect_plugin(
+        provider: Provider,
+        method: SignIn,
+        account: Option<String>,
+        token: Option<String>,
+        options: Option<BrowserOptions>,
+    ) -> ()
+);
 command!(refresh_plugin(provider: Provider, revision: u32) -> ());
 command!(plugin_tools(provider: Provider) -> Vec<PluginTool>);
 command!(github_accounts() -> Vec<String>);
 command!(github_device_code() -> Option<String>);
-command!(set_plugin_tool(
-    provider: Provider,
-    name: String,
-    enabled: bool,
-    revision: u32,
-    confirmed: bool,
-) -> ());
+command!(
+    set_plugin_tool(
+        provider: Provider,
+        name: String,
+        enabled: bool,
+        revision: u32,
+        confirmed: bool,
+    ) -> ()
+);
 command!(set_plugin_group(provider: Provider, change: GroupChange) -> ());
 command!(disconnect_plugin(provider: Provider, remove: bool, cancel: bool) -> ());
 
