@@ -735,7 +735,7 @@ pub fn import(
     )
 }
 
-// New files can be regenerated from the spec, so skip the per-file disk sync.
+// New files share one volume sync at the end of the import on macOS.
 // Publish only complete YAML and never replace a file that appeared mid-import.
 fn create_import_yaml(path: &Path, value: &impl serde::Serialize) -> Result<bool, String> {
     let parent = path.parent().ok_or("Missing import directory")?;
@@ -749,6 +749,28 @@ fn create_import_yaml(path: &Path, value: &impl serde::Serialize) -> Result<bool
     }
 }
 
+#[cfg(target_os = "macos")]
+fn sync_import_volume(root: &Path) -> std::io::Result<()> {
+    use std::os::fd::AsRawFd;
+
+    // Darwin <unistd.h>. Syncing the directory alone would miss file contents.
+    const SYNC_VOLUME_FULLSYNC: i32 = 0x01;
+    const SYNC_VOLUME_WAIT: i32 = 0x02;
+    unsafe extern "C" {
+        fn fsync_volume_np(fd: i32, flags: i32) -> i32;
+    }
+
+    let dir = std::fs::File::open(root)?;
+    // SAFETY: dir keeps the descriptor open throughout this synchronous call.
+    let error =
+        unsafe { fsync_volume_np(dir.as_raw_fd(), SYNC_VOLUME_FULLSYNC | SYNC_VOLUME_WAIT) };
+    if error == 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::from_raw_os_error(error))
+    }
+}
+
 pub fn import_with_credentials(
     root: &Path,
     spec_path: &Path,
@@ -756,19 +778,52 @@ pub fn import_with_credentials(
     create_env: bool,
     env_name: &str,
     fill_empty_bodies: bool,
-    mut protect: impl FnMut(&mut Request) -> Result<(), String>,
+    protect: impl FnMut(&mut Request) -> Result<(), String>,
 ) -> Result<ImportStats, String> {
     let spec: OpenAPI = read_spec(spec_path)?;
-    let mut written = 0usize;
-    let mut skipped = 0usize;
-    let mut filled_empty_bodies = 0usize;
-    let ops = iter_ops(&spec);
-
     let base_dir = crate::loader::safe_folder(root, folder_prefix)?;
     if create_env {
         crate::loader::validate_name(env_name)?;
     }
+    let mut stats = ImportStats {
+        written: 0,
+        skipped_existing: 0,
+        filled_empty_bodies: 0,
+        folder_prefix: folder_prefix.to_string(),
+        env_created: None,
+    };
+    let result = write_import(
+        &spec,
+        &base_dir,
+        create_env.then_some((root, env_name)),
+        fill_empty_bodies,
+        protect,
+        &mut stats,
+    );
+    // Failed runs keep requests already imported. Flush those too.
+    #[cfg(target_os = "macos")]
+    if stats.written > 0 || stats.env_created.is_some() {
+        if let Err(error) = sync_import_volume(root) {
+            let message = format!("Could not sync imported files to disk: {error}.");
+            return Err(match result {
+                Ok(()) => message,
+                Err(cause) => format!("{cause} {message}"),
+            });
+        }
+    }
+    result?;
+    Ok(stats)
+}
 
+fn write_import(
+    spec: &OpenAPI,
+    base_dir: &Path,
+    environment: Option<(&Path, &str)>,
+    fill_empty_bodies: bool,
+    mut protect: impl FnMut(&mut Request) -> Result<(), String>,
+    stats: &mut ImportStats,
+) -> Result<(), String> {
+    let ops = iter_ops(spec);
     for (idx, (path, method, op)) in ops.iter().enumerate() {
         let folder = folder_of(op);
         let name = op_name(op, method, path);
@@ -779,16 +834,16 @@ pub fn import_with_credentials(
         let file = dir.join(&file_name);
         if file.exists() {
             if fill_empty_bodies
-                && fill_empty_body(&file, method, &build_url(path), &extract_body(op, &spec))?
+                && fill_empty_body(&file, method, &build_url(path), &extract_body(op, spec))?
             {
-                filled_empty_bodies += 1;
+                stats.filled_empty_bodies += 1;
             } else {
-                skipped += 1;
+                stats.skipped_existing += 1;
             }
             continue;
         }
-        let (headers, params) = extract_params(op, &spec);
-        let body = extract_body(op, &spec);
+        let (headers, params) = extract_params(op, spec);
+        let body = extract_body(op, spec);
         let mut req = Request {
             info: Info {
                 name: name.clone(),
@@ -804,7 +859,7 @@ pub fn import_with_credentials(
                 auth: Some("inherit".into()),
                 auth_config: None,
             },
-            mcp_schema: Some(mcp_schema(&spec, method, path, op)),
+            mcp_schema: Some(mcp_schema(spec, method, path, op)),
             path: file.to_string_lossy().to_string(),
             rel_path: String::new(),
             id: String::new(),
@@ -813,13 +868,13 @@ pub fn import_with_credentials(
         protect(&mut req)?;
         req.path.clear();
         if create_import_yaml(&file, &req)? {
-            written += 1;
+            stats.written += 1;
         } else {
-            skipped += 1;
+            stats.skipped_existing += 1;
         }
     }
 
-    let env_created = if create_env && !env_name.trim().is_empty() {
+    if let Some((root, env_name)) = environment {
         let env_dir = root.join("environments");
         std::fs::create_dir_all(&env_dir).map_err(|e| e.to_string())?;
         let env_path = env_dir.join(format!("{}.yml", env_name));
@@ -841,21 +896,12 @@ pub fn import_with_credentials(
                 path: String::new(),
                 revision: String::new(),
             };
-            create_import_yaml(&env_path, &env)?.then_some(env.name)
-        } else {
-            None
+            if create_import_yaml(&env_path, &env)? {
+                stats.env_created = Some(env.name);
+            }
         }
-    } else {
-        None
-    };
-
-    Ok(ImportStats {
-        written,
-        skipped_existing: skipped,
-        filled_empty_bodies,
-        folder_prefix: folder_prefix.to_string(),
-        env_created,
-    })
+    }
+    Ok(())
 }
 
 // silence unused-warn for internal helpers that could be used later
@@ -986,6 +1032,34 @@ components:
             std::fs::read_to_string(folder.join("search_widgets.yml")).unwrap(),
             "external edit"
         );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn partial_import_reports_both_the_write_and_final_sync_errors() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("collection");
+        let moved = dir.path().join("moved");
+        std::fs::create_dir(&root).unwrap();
+        let spec = dir.path().join("spec.json");
+        let mut doc: serde_json::Value = serde_yaml::from_str(SPEC).unwrap();
+        doc["paths"]["/widgets/search"]["get"] = serde_json::json!({
+            "operationId": "list", "responses": {"200": {"description": "ok"}}
+        });
+        std::fs::write(&spec, doc.to_string()).unwrap();
+
+        let error = import_with_credentials(&root, &spec, "", false, "", false, |req| {
+            if req.info.seq == 2 {
+                std::fs::rename(&root, &moved).unwrap();
+                return Err("Import interrupted.".into());
+            }
+            Ok(())
+        })
+        .unwrap_err();
+        assert!(error.contains("Import interrupted."));
+        assert!(error.contains("Could not sync imported files"));
+        let retry = import(&moved, &spec, "", false, "", false).unwrap();
+        assert_eq!((retry.written, retry.skipped_existing), (1, 1));
     }
 
     #[test]
