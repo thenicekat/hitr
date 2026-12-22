@@ -32,6 +32,14 @@ pub fn sensitive_name(name: &str) -> bool {
         || name.ends_with("secret")
 }
 
+fn sensitive_query(name: &str, value: &str) -> bool {
+    // GitHub's secret-scanning API uses this flag to suppress secrets in responses.
+    if name == "hide_secret" && matches!(value, "true" | "false") {
+        return false;
+    }
+    sensitive_name(name)
+}
+
 pub fn protect(req: &mut Request, data: &mut VaultData) -> bool {
     let mut changed = false;
     let path = req.path.clone();
@@ -58,7 +66,7 @@ pub fn protect(req: &mut Request, data: &mut VaultData) -> bool {
         }
     }
     for (i, param) in req.http.params.iter_mut().enumerate() {
-        if sensitive_name(&param.name) {
+        if sensitive_query(&param.name, &param.value) {
             protect_value(&format!("query:{i}:{}", param.name), &mut param.value);
         }
     }
@@ -69,7 +77,7 @@ pub fn protect(req: &mut Request, data: &mut VaultData) -> bool {
             .collect();
         let mut query_changed = false;
         for (name, value) in &mut pairs {
-            if sensitive_name(name) && !value.contains("{{") && !value.is_empty() {
+            if sensitive_query(name, value) && !value.contains("{{") && !value.is_empty() {
                 protect_value(&format!("url:{name}"), value);
                 query_changed = true;
             }
@@ -97,6 +105,33 @@ pub fn has_literal_credentials(req: &Request) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_boolean_hide_secret_query_values_are_public() {
+        for flag in ["true", "false"] {
+            let mut req = Request::default();
+            req.http.url = format!("https://example.test/?hide_secret={flag}");
+            assert!(!has_literal_credentials(&req));
+
+            let wire = reqwest::Client::new().get(&req.http.url).build().unwrap();
+            let secrets = values(&wire, None);
+            assert!(secrets.is_empty());
+            assert_eq!(redacted_url(wire.url(), &secrets), req.http.url);
+            assert!(sensitive_query("client_secret", flag));
+        }
+
+        let mut req = Request::default();
+        req.http.url = "https://example.test/?hide_secret=private".into();
+        req.http.headers.push(crate::model::KV {
+            name: "hide_secret".into(),
+            value: "false".into(),
+            ..Default::default()
+        });
+        let mut vault = VaultData::default();
+        assert!(protect(&mut req, &mut vault));
+        assert_eq!(vault.secrets.len(), 2);
+    }
+
     #[test]
     fn disabled_or_inherited_auth_never_persists_a_literal_token() {
         for mode in ["none", ""] {
@@ -168,7 +203,7 @@ pub fn values(request: &reqwest::Request, data: Option<&VaultData>) -> Vec<Strin
         }
     }
     for (name, value) in request.url().query_pairs() {
-        if sensitive_name(&name) {
+        if sensitive_query(&name, &value) {
             values.push(value.into_owned());
         }
     }
@@ -188,7 +223,7 @@ pub fn redacted_url(url: &reqwest::Url, values: &[String]) -> String {
     let pairs: Vec<(String, String)> = safe
         .query_pairs()
         .map(|(name, value)| {
-            let value = if sensitive_name(&name)
+            let value = if sensitive_query(&name, &value)
                 || values
                     .iter()
                     .any(|secret| !secret.is_empty() && value.contains(secret))
