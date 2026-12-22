@@ -1,23 +1,17 @@
-//! Small local preferences shared by collections and the desktop shell.
+//! Local preferences for collections and the desktop shell.
+use crate::model::CollectionSession;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
 };
 
-#[derive(Clone, Serialize, Deserialize, Default)]
-#[serde(default)]
-pub struct Session {
-    pub request: Option<String>,
-    pub environment: Option<String>,
-    pub draft: Option<crate::model::Request>,
-}
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Preferences {
     pub root: String,
     pub recent: Vec<String>,
-    pub sessions: BTreeMap<String, Session>,
+    pub sessions: BTreeMap<String, CollectionSession>,
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     pub mcp_json_body_collections: BTreeSet<String>,
     pub history_enabled: bool,

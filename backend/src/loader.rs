@@ -386,42 +386,6 @@ pub fn safe_folder(root: &Path, folder: &str) -> Result<PathBuf, String> {
     Ok(dir)
 }
 
-/// Create a new request yml at `<root>/<folder>/<name>.yml`. Errors if the
-/// file already exists — we never overwrite silently.
-pub fn create_request_file(
-    root: &Path,
-    folder: &str,
-    name: &str,
-    method: &str,
-    url: &str,
-) -> Result<PathBuf, String> {
-    validate_name(name)?;
-    let dir = safe_folder(root, folder)?;
-    let file = dir.join(format!("{}.yml", name));
-    if file.exists() {
-        return Err(format!("already exists: {}", file.display()));
-    }
-    let req = Request {
-        info: Info {
-            name: name.to_string(),
-            r#type: "http".to_string(),
-            seq: 1,
-        },
-        http: HttpSpec {
-            method: method.to_string(),
-            url: url.to_string(),
-            ..Default::default()
-        },
-        mcp_schema: None,
-        path: file.to_string_lossy().to_string(),
-        rel_path: String::new(),
-        id: String::new(),
-        revision: String::new(),
-    };
-    write_request(&req)?;
-    Ok(file)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -459,7 +423,11 @@ mod tests {
     fn broken_files_are_reported_without_hiding_valid_requests() {
         let root = tempfile::tempdir().unwrap();
         std::fs::write(root.path().join("bad.yml"), "http: [unclosed").unwrap();
-        create_request_file(root.path(), "", "Good", "GET", "https://example.test/").unwrap();
+        std::fs::write(
+            root.path().join("good.yml"),
+            "http: {method: GET, url: https://example.test/}",
+        )
+        .unwrap();
         let collection = load_collection(root.path()).unwrap();
         assert_eq!(collection.requests.len(), 1);
         assert_eq!(collection.warnings.len(), 1);

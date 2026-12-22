@@ -24,6 +24,7 @@ mod material;
 #[cfg(unix)]
 pub mod mcp;
 mod mcp_inputs;
+#[path = "../../shared/model.rs"]
 mod model;
 #[cfg(target_os = "macos")]
 mod notes_panel;
@@ -35,6 +36,7 @@ mod paths;
 mod plugin_types;
 use plugin_types::{GroupChange, PluginTool, Provider, SignIn};
 mod recovery;
+#[cfg(target_os = "macos")]
 mod updates;
 mod vault;
 mod workspace;
@@ -86,11 +88,6 @@ fn read_root_from_config() -> Option<PathBuf> {
         .and_then(|r| r.as_str())
         .filter(|root| !root.is_empty())
         .map(PathBuf::from)
-}
-
-#[tauri::command]
-fn get_root(state: State<AppState>) -> String {
-    state.root.lock().unwrap().to_string_lossy().to_string()
 }
 
 #[tauri::command]
@@ -176,7 +173,7 @@ fn mcp_help(state: State<'_, AppState>) -> serde_json::Value {
         let (client_config, codex_config) = executable
             .map(|path| mcp::client_configs(&path, std::env::var("HITR_DATA_DIR").ok().as_deref()))
             .unzip();
-        let collection_root = get_root(state.clone());
+        let collection_root = state.root.lock().unwrap().to_string_lossy().to_string();
         let grants = state.mcp_access.allowed_envs();
         serde_json::json!({
             "status": status,
@@ -776,46 +773,6 @@ fn save_request(state: State<AppState>, mut req: Request) -> Result<Request, Str
 }
 
 #[tauri::command]
-fn create_request(
-    state: State<AppState>,
-    folder: String,
-    name: String,
-    method: String,
-    url: String,
-) -> Result<String, String> {
-    let root = state.root.lock().unwrap().clone();
-    let path = loader::create_request_file(&root, &folder, &name, &method, &url)?;
-    Ok(path.to_string_lossy().to_string())
-}
-
-#[tauri::command]
-fn rename_request(
-    state: State<AppState>,
-    request_id: String,
-    new_name: String,
-) -> Result<String, String> {
-    if new_name.trim().is_empty() {
-        return Err("Enter a request name.".into());
-    }
-    let mut req = state
-        .collection
-        .lock()
-        .unwrap()
-        .as_ref()
-        .and_then(|collection| {
-            collection
-                .requests
-                .iter()
-                .find(|req| req.id == request_id)
-                .cloned()
-        })
-        .ok_or("Request not found. Reload the collection.")?;
-    req.info.name = new_name;
-    let req = save_request(state, req)?;
-    Ok(req.path)
-}
-
-#[tauri::command]
 fn delete_request(state: State<AppState>, req: Request) -> Result<(), String> {
     recovery::remove(&state.root.lock().unwrap(), std::path::Path::new(&req.path))
 }
@@ -823,53 +780,6 @@ fn delete_request(state: State<AppState>, req: Request) -> Result<(), String> {
 #[tauri::command]
 fn parse_curl(input: String) -> Result<Request, String> {
     curl::parse_curl(&input)
-}
-
-#[tauri::command]
-fn duplicate_request(state: State<AppState>, request_id: String) -> Result<String, String> {
-    let coll = state.collection.lock().unwrap();
-    let c = coll
-        .as_ref()
-        .ok_or_else(|| "collection not loaded".to_string())?;
-    let src = c
-        .requests
-        .iter()
-        .find(|r| r.id == request_id)
-        .ok_or_else(|| format!("not found: {}", request_id))?
-        .clone();
-    drop(coll);
-
-    let src_path = std::path::PathBuf::from(&src.path);
-    let dir = src_path
-        .parent()
-        .ok_or_else(|| "no parent dir".to_string())?;
-    let stem = src_path
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("copy");
-    let mut n = 1;
-    let new_path = loop {
-        let candidate = dir.join(format!(
-            "{}-copy{}.yml",
-            stem,
-            if n == 1 { String::new() } else { n.to_string() }
-        ));
-        if !candidate.exists() {
-            break candidate;
-        }
-        n += 1;
-        if n > 100 {
-            return Err("too many copies".into());
-        }
-    };
-    let mut new_req = src.clone();
-    new_req.info.name = format!("{} (copy)", src.info.name);
-    new_req.path = new_path.to_string_lossy().to_string();
-    new_req.rel_path = String::new();
-    new_req.id = String::new();
-    new_req.revision.clear();
-    loader::write_request(&new_req)?;
-    Ok(new_path.to_string_lossy().to_string())
 }
 
 #[tauri::command]
@@ -898,7 +808,7 @@ fn to_curl(
 }
 
 #[tauri::command]
-async fn preview_openapi(spec_path: String) -> Result<openapi::ImportPreview, String> {
+async fn preview_openapi(spec_path: String) -> Result<ImportPreview, String> {
     tokio::task::spawn_blocking(move || openapi::preview(std::path::Path::new(&spec_path)))
         .await
         .map_err(|error| error.to_string())?
@@ -912,7 +822,7 @@ fn import_openapi(
     create_env: bool,
     env_name: String,
     fill_empty_bodies: bool,
-) -> Result<openapi::ImportStats, String> {
+) -> Result<ImportStats, String> {
     let root = state.root.lock().unwrap().clone();
     openapi::import_with_credentials(
         &root,
@@ -981,7 +891,7 @@ async fn fire_request(
     req: Request,
     env_name: Option<String>,
     execution_id: String,
-) -> Result<http::FiredResponse, String> {
+) -> Result<FiredResponse, String> {
     let root = state.root.lock().unwrap().clone();
     let env = selected_environment(&state, env_name.as_deref())?;
     let data = unlocked_data(&state)?;
@@ -1057,10 +967,7 @@ fn cancel_request(state: State<AppState>, execution_id: String) {
 }
 
 #[tauri::command]
-fn load_history(
-    state: State<AppState>,
-    request_id: String,
-) -> Result<Vec<http::FiredResponse>, String> {
+fn load_history(state: State<AppState>, request_id: String) -> Result<Vec<FiredResponse>, String> {
     let root = state.root.lock().unwrap().clone();
     history::load(&root, &request_id)
 }
@@ -1079,7 +986,7 @@ fn collection_preferences() -> Result<workspace::Preferences, String> {
 #[tauri::command]
 fn save_collection_session(
     state: State<AppState>,
-    mut session: workspace::Session,
+    mut session: CollectionSession,
 ) -> Result<(), String> {
     let root = state.root.lock().unwrap().to_string_lossy().to_string();
     if session
@@ -1443,33 +1350,7 @@ pub fn run() {
                 notes.show()?;
             }
             #[cfg(target_os = "macos")]
-            {
-                app.handle()
-                    .plugin(tauri_plugin_updater::Builder::new().build())?;
-                let menu = tauri::menu::Menu::default(app.handle())?;
-                let items = menu.items()?;
-                let app_menu = items
-                    .first()
-                    .and_then(|item| item.as_submenu())
-                    .ok_or("macOS application menu not found")?;
-                let check = tauri::menu::MenuItem::with_id(
-                    app,
-                    "check-for-updates",
-                    "Check for Updates…",
-                    true,
-                    None::<&str>,
-                )?;
-                app_menu.insert(&check, 1)?;
-                app.set_menu(menu)?;
-                app.on_menu_event(|app, event| {
-                    if event.id().as_ref() == "check-for-updates" {
-                        updates::check_from_menu(app.clone());
-                    }
-                });
-            }
-            app.manage(updates::Installer::default());
-            #[cfg(target_os = "macos")]
-            updates::start_automatic_checks(app.handle().clone());
+            updates::setup(app)?;
             app.manage(AppState {
                 root: Mutex::new(root.clone()),
                 collection: Arc::new(Mutex::new(None)),
@@ -1546,7 +1427,6 @@ pub fn run() {
             close_workspace,
             notes_drag_origin,
             move_notes,
-            get_root,
             set_root,
             load,
             vault_status,
@@ -1565,8 +1445,6 @@ pub fn run() {
             set_mcp_env_access,
             set_mcp_full_response,
             set_mcp_allow_json_body,
-            updates::check_update,
-            updates::install_update,
             vault_unlock,
             vault_lock,
             get_secret,
@@ -1577,14 +1455,11 @@ pub fn run() {
             rename_env,
             delete_env,
             save_request,
-            create_request,
             delete_request,
-            rename_request,
             parse_curl,
             import_curl,
             preview_openapi,
             import_openapi,
-            duplicate_request,
             to_curl,
             fire_request,
             cancel_request,

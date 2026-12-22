@@ -200,7 +200,7 @@ fn empty_request() -> Request {
     Request {
         info: Info {
             name: "Untitled request".into(),
-            kind: "http".into(),
+            r#type: "http".into(),
             ..Default::default()
         },
         http: HttpSpec {
@@ -489,6 +489,17 @@ pub fn App() -> Element {
         });
     });
 
+    let duplicate_draft = use_callback(move |()| {
+        let mut copy = draft();
+        copy.id.clear();
+        copy.path.clear();
+        copy.rel_path.clear();
+        copy.revision.clear();
+        copy.info.name.push_str(" copy");
+        scratch.set(copy);
+        navigate.call(None);
+    });
+
     use_effect(move || {
         let snapshot = draft();
         let busy = saving();
@@ -719,16 +730,7 @@ pub fn App() -> Element {
                         }
                         button {
                             class: "btn ghost",
-                            onclick: move |_| {
-                                let mut copy = draft();
-                                copy.path.clear();
-                                copy.id.clear();
-                                copy.rel_path.clear();
-                                copy.revision.clear();
-                                copy.info.name = format!("{} copy", copy.info.name);
-                                scratch.set(copy);
-                                navigate.call(None);
-                            },
+                            onclick: move |_| duplicate_draft.call(()),
                             "Keep draft as new"
                         }
                     }
@@ -1057,16 +1059,7 @@ pub fn App() -> Element {
                             on_manage_env: open_environments,
                             on_toast: move |message| toast.set(Some(message)),
                             on_error: move |message| error.set(Some(message)),
-                            on_duplicate: move |_| {
-                                let mut copy = draft();
-                                copy.id.clear();
-                                copy.path.clear();
-                                copy.rel_path.clear();
-                                copy.revision.clear();
-                                copy.info.name = format!("{} copy", copy.info.name);
-                                scratch.set(copy);
-                                navigate.call(None);
-                            },
+                            on_duplicate: duplicate_draft,
                             on_delete: move |_| {
                                 let req = draft();
                                 spawn(async move {

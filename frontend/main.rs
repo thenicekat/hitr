@@ -1,9 +1,4 @@
 //! Frontend entrypoint. Compiles to WASM, runs in the Tauri WebView.
-//!
-//! Modules:
-//! - `app`   — the API workspace, its components, and dialogs
-//! - `api`   — thin wrappers around Tauri `invoke`, one per backend command
-//! - `types` — JSON DTOs mirroring `backend/src/model.rs` (kept in sync manually)
 
 mod activity;
 mod api;

@@ -12,7 +12,7 @@
 //! Directory is created on first write. `.hitr/` sits alongside `environments/`
 //! under the collection root; users can add it to `.gitignore`.
 
-use crate::http::FiredResponse;
+use crate::model::FiredResponse;
 use sha2::{Digest, Sha256};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};

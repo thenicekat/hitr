@@ -7,46 +7,12 @@
 //! comes from `content."application/json".example`; schema-driven body
 //! generation is intentionally out of scope.
 
-use crate::mcp_inputs::{ordinary_name, saved_url, FieldType, InputSchema, QueryField, Scalar};
+use crate::mcp_inputs::{ordinary_name, saved_url};
 use crate::model::*;
 use openapiv3::{OpenAPI, Operation, Parameter, ReferenceOr, Schema, SchemaKind, Type};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
-
-#[derive(Debug, Serialize, Deserialize)]
-pub struct SuggestedVar {
-    pub name: String,
-    pub secret: bool,
-    pub value: String,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-pub struct SampleOp {
-    pub method: String,
-    pub name: String,
-    pub folder: String,
-    pub path: String,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-pub struct ImportPreview {
-    pub title: String,
-    pub version: String,
-    pub op_count: usize,
-    pub folder_count: usize,
-    pub suggested_vars: Vec<SuggestedVar>,
-    pub sample_ops: Vec<SampleOp>,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-pub struct ImportStats {
-    pub written: usize,
-    pub skipped_existing: usize,
-    pub filled_empty_bodies: usize,
-    pub folder_prefix: String,
-    pub env_created: Option<String>,
-}
 
 fn read_spec<T: serde::de::DeserializeOwned>(spec_path: &Path) -> Result<T, String> {
     let raw = std::fs::read_to_string(spec_path).map_err(|e| e.to_string())?;

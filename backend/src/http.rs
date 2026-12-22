@@ -1,38 +1,9 @@
-//! Request firing.
-//!
-//! Resolves `{{var}}` templates against the currently-selected env, pulls
-//! secret values from the vault at fire-time (never earlier — so keychain
-//! prompts happen only when actually needed), sends via reqwest, and returns
-//! a JSON-serializable `FiredResponse` for the frontend to render.
+//! Resolve request variables and credentials at send time.
 
 use crate::model::*;
 use crate::vault::{self, VaultData};
-use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::time::Instant;
-
-#[derive(Debug, Serialize, Deserialize, Clone)]
-pub struct FiredResponse {
-    pub status: u16,
-    pub status_text: String,
-    pub latency_ms: u64,
-    pub headers: Vec<(String, String)>,
-    pub body: String,
-    pub is_json: bool,
-    pub final_url: String,
-    #[serde(default)]
-    pub sent_at: u64,
-    #[serde(default)]
-    pub environment: String,
-    #[serde(default)]
-    pub method: String,
-    #[serde(default)]
-    pub request_url: String,
-    #[serde(default)]
-    pub body_note: Option<String>,
-    #[serde(default)]
-    pub warning: Option<String>,
-}
 
 pub fn now_ms() -> u64 {
     std::time::SystemTime::now()

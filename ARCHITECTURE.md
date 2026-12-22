@@ -94,7 +94,11 @@ hitr/
 │   ├── notes/                # floating notebook and onboarding
 │   │   └── mod.rs            # notebook state and layout
 │   ├── api.rs                # thin Tauri invoke wrappers, one per command
-│   └── types.rs              # JSON DTOs mirroring backend model
+│   └── types.rs              # shared types and frontend views of backend state
+├── shared/                   # Rust types compiled by both crates
+│   ├── model.rs              # collections, request schemas, responses, and imports
+│   ├── plugins.rs            # plugin catalog and settings
+│   └── preferences.rs        # notebook preferences
 ├── assets/
 │   ├── icons/                # editable icon and image sources
 │   ├── notes/                # notebook styles and scripts
@@ -107,7 +111,6 @@ hitr/
 │   └── src/
 │       ├── main.rs           # `hitr_lib::run()` shim
 │       ├── lib.rs            # command handlers + AppState + Tauri Builder
-│       ├── model.rs          # canonical structs (Env, Request, HttpSpec…)
 │       ├── paths.rs          # collection, configuration, and notebook locations
 │       ├── loader.rs         # walk collection dir, parse request/env YAML, write back
 │       ├── http.rs           # reqwest-based fire, {{var}} substitution
@@ -183,7 +186,7 @@ The request list renders an initial batch of 300 matches and offers **Show more 
 
 ## Tauri IPC contract
 
-Every backend command is a `#[tauri::command]` fn. Argument names in Rust must match the JS-side keys sent by `invoke`. Since we go from Rust → JS, we use `serde(rename = "camelCase")` on frontend `Args` structs to match Rust snake_case params. See `frontend/api.rs`.
+The backend registers `#[tauri::command]` functions in `run()`. Each `command!` declaration in `frontend/api.rs` generates an async wrapper with the same name and converts its argument names to camelCase. Nested fields keep their Serde names. Both crates use `shared/model.rs` for the collection data that crosses this boundary.
 
 Return types must be JSON-serializable. `u128` looks fine but overflows JSON's number range — use `u64`. This is a real trap. See `FiredResponse::latency_ms`.
 
@@ -210,7 +213,7 @@ Not implemented: `-F/--form` (multipart), `-b/--cookie`, `-u/--user` (silently d
 
 1. Add fn in `backend/src/lib.rs` with `#[tauri::command]` attr.
 2. Register it in the `invoke_handler` list in `run()`.
-3. Add matching wrapper + `Args` struct in `frontend/api.rs` on the frontend.
+3. Declare the wrapper in `frontend/api.rs`, for example `command!(set_history_enabled(enabled: bool) -> ());`.
 4. Call from a component via `spawn(async move { api::my_command(…).await })`.
 
 ## Adding a new UI feature

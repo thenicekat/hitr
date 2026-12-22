@@ -24,7 +24,7 @@ fn split_url_and_params(url: &str) -> (String, Vec<KV>) {
         out.push(KV {
             name: name.into_owned(),
             value: value.into_owned(),
-            kind: Some("query".into()),
+            r#type: Some("query".into()),
             enabled: Some(true),
             ..Default::default()
         });
@@ -194,7 +194,7 @@ pub(super) fn RequestEditor(
         if editor_id.peek().as_ref() != Some(&req.id) {
             inactive_auth.write().clear();
             editor_id.set(Some(req.id));
-            let initial = if req.http.params.is_empty() && req.http.body.kind.is_some() {
+            let initial = if req.http.params.is_empty() && req.http.body.r#type.is_some() {
                 EditorTab::Body
             } else {
                 EditorTab::Params
@@ -501,13 +501,13 @@ pub(super) fn RequestEditor(
                             div { class: "body-type-row", role: "group", aria_label: "Body format",
                                 for (kind, label) in [("", "None"), ("json", "JSON"), ("text", "Text")] {
                                     button {
-                                        aria_pressed: draft.read().http.body.kind.as_deref().unwrap_or_default() == kind,
+                                        aria_pressed: draft.read().http.body.r#type.as_deref().unwrap_or_default() == kind,
                                         onclick: move |_| set_body_type(&mut draft.write().http.body, kind),
                                         "{label}"
                                     }
                                 }
                             }
-                            if draft.read().http.body.kind.as_deref() == Some("json") {
+                            if draft.read().http.body.r#type.as_deref() == Some("json") {
                                 button {
                                     class: "btn small ghost format-json",
                                     onclick: move |_| {
@@ -527,13 +527,13 @@ pub(super) fn RequestEditor(
                                 }
                             }
                         }
-                        if draft.read().http.body.kind.is_some() {
+                        if draft.read().http.body.r#type.is_some() {
                             textarea {
                                 class: "body-text",
                                 aria_label: "Request body",
                                 spellcheck: false,
                                 value: body_content(&draft.read().http.body).to_owned(),
-                                placeholder: if draft.read().http.body.kind.as_deref() == Some("json") {
+                                placeholder: if draft.read().http.body.r#type.as_deref() == Some("json") {
                                     "Enter JSON…"
                                 } else {
                                     "Enter text…"
@@ -677,8 +677,8 @@ fn KVEditor(items: Signal<Vec<KV>>, on_change: EventHandler<()>) -> Element {
 // A collection may store the payload as data, json or text. Keep the visible
 // value and the outgoing payload in sync across edits and format changes.
 fn body_content(body: &Body) -> &str {
-    let typed = match body.kind.as_deref() {
-        Some("json") => body.json.as_deref(),
+    let typed = match body.r#type.as_deref() {
+        Some("json") => body.json_template(),
         Some("text") => body.text.as_deref(),
         _ => None,
     };
@@ -697,14 +697,14 @@ fn set_body_content(body: &mut Body, value: String) {
 }
 
 fn set_body_type(body: &mut Body, kind: &str) {
-    if body.kind.as_deref().unwrap_or_default() == kind {
+    if body.r#type.as_deref().unwrap_or_default() == kind {
         return;
     }
     if body.json.is_some() || body.text.is_some() {
         let value = body_content(body).to_owned();
         set_body_content(body, value);
     }
-    body.kind = (!kind.is_empty()).then(|| kind.to_owned());
+    body.r#type = (!kind.is_empty()).then(|| kind.to_owned());
 }
 
 fn switch_auth_method(
@@ -873,7 +873,7 @@ mod tests {
     fn changing_format_keeps_legacy_payloads_and_comment_edits() {
         for kind in ["json", "text"] {
             let mut body = Body {
-                kind: Some(kind.into()),
+                r#type: Some(kind.into()),
                 ..Default::default()
             };
             if kind == "json" {
@@ -882,7 +882,7 @@ mod tests {
                 body.text = Some("123".into());
             }
             set_body_type(&mut body, "");
-            assert_eq!(body.kind, None);
+            assert_eq!(body.r#type, None);
             set_body_type(&mut body, if kind == "json" { "text" } else { "json" });
             assert_eq!(body.data.as_deref(), Some("123"));
             set_body_content(&mut body, "// 123".to_string());

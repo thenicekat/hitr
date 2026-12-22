@@ -1,10 +1,9 @@
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager};
 use tokio::sync::Mutex;
 
 #[derive(Default)]
-pub struct Installer(Mutex<()>);
+struct Installer(Mutex<()>);
 
-#[cfg(target_os = "macos")]
 fn is_installable_bundle() -> bool {
     // Source and debug runs use a standalone executable under target/.
     !cfg!(debug_assertions)
@@ -14,17 +13,6 @@ fn is_installable_bundle() -> bool {
             .is_some_and(|bundle| bundle.extension().is_some_and(|ext| ext == "app"))
 }
 
-#[tauri::command]
-pub async fn check_update(app: AppHandle) -> Result<Option<String>, String> {
-    #[cfg(target_os = "macos")]
-    if is_installable_bundle() {
-        return Ok(find_update(&app).await?.map(|update| update.version));
-    }
-    let _ = app;
-    Ok(None)
-}
-
-#[cfg(target_os = "macos")]
 async fn find_update(app: &AppHandle) -> Result<Option<tauri_plugin_updater::Update>, String> {
     use tauri_plugin_updater::UpdaterExt;
     app.updater_builder()
@@ -40,7 +28,6 @@ async fn find_update(app: &AppHandle) -> Result<Option<tauri_plugin_updater::Upd
         .map_err(update_error)
 }
 
-#[cfg(target_os = "macos")]
 fn update_error(error: tauri_plugin_updater::Error) -> String {
     match &error {
         tauri_plugin_updater::Error::Reqwest(error) if error.is_timeout() => {
@@ -54,24 +41,41 @@ fn update_error(error: tauri_plugin_updater::Error) -> String {
     }
 }
 
-#[cfg(target_os = "macos")]
-pub fn check_from_menu(app: AppHandle) {
-    check_in_background(app, true);
-}
-
-#[cfg(target_os = "macos")]
-pub fn start_automatic_checks(app: AppHandle) {
+pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
+    app.manage(Installer::default());
+    app.handle()
+        .plugin(tauri_plugin_updater::Builder::new().build())?;
+    let menu = tauri::menu::Menu::default(app.handle())?;
+    let items = menu.items()?;
+    let app_menu = items
+        .first()
+        .and_then(|item| item.as_submenu())
+        .ok_or("macOS application menu not found")?;
+    let check = tauri::menu::MenuItem::with_id(
+        app,
+        "check-for-updates",
+        "Check for Updates…",
+        true,
+        None::<&str>,
+    )?;
+    app_menu.insert(&check, 1)?;
+    app.set_menu(menu)?;
+    app.on_menu_event(|app, event| {
+        if event.id().as_ref() == "check-for-updates" {
+            check_in_background(app.clone(), true);
+        }
+    });
+    let app = app.handle().clone();
     tauri::async_runtime::spawn(async move {
         loop {
             check_in_background(app.clone(), false);
             tokio::time::sleep(std::time::Duration::from_secs(24 * 60 * 60)).await;
         }
     });
+    Ok(())
 }
 
-#[cfg(target_os = "macos")]
 fn check_in_background(app: AppHandle, manual: bool) {
-    use tauri::Manager;
     use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
 
     tauri::async_runtime::spawn(async move {
@@ -100,13 +104,7 @@ fn check_in_background(app: AppHandle, manual: bool) {
                     .show(move |install| {
                         if install {
                             tauri::async_runtime::spawn(async move {
-                                if let Err(error) = install_update(
-                                    callback_app.clone(),
-                                    callback_app.state::<Installer>(),
-                                    version,
-                                )
-                                .await
-                                {
+                                if let Err(error) = install_update(&callback_app, &version).await {
                                     callback_app
                                         .dialog()
                                         .message(format!("Update failed: {error}"))
@@ -132,20 +130,15 @@ fn check_in_background(app: AppHandle, manual: bool) {
     });
 }
 
-#[tauri::command]
-pub async fn install_update(
-    app: AppHandle,
-    installer: State<'_, Installer>,
-    version: String,
-) -> Result<(), String> {
+async fn install_update(app: &AppHandle, version: &str) -> Result<(), String> {
+    let installer = app.state::<Installer>();
     let _guard = installer
         .0
         .try_lock()
         .map_err(|_| "An update is already running.")?;
 
-    #[cfg(target_os = "macos")]
     if is_installable_bundle() {
-        let update = find_update(&app)
+        let update = find_update(app)
             .await?
             .filter(|update| update.version == version)
             .ok_or("This update is no longer available. Restart Hitr to check again.")?;
@@ -156,6 +149,5 @@ pub async fn install_update(
         app.restart();
     }
 
-    let _ = (app, version);
     Err("Updates are available for installed macOS app bundles.".into())
 }

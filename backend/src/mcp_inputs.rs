@@ -1,56 +1,14 @@
 //! Typed, per-call inputs derived from a saved request's OpenAPI operation.
 
-use crate::{http, model::Request, vault::VaultData};
+use crate::{
+    http,
+    model::{FieldType, InputSchema, QueryField, Request, Scalar},
+    vault::VaultData,
+};
 use rmcp::schemars;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::{json, Map, Value};
-use std::collections::{BTreeMap, BTreeSet};
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct InputSchema {
-    #[serde(default, skip_serializing_if = "is_zero")]
-    pub version: u8,
-    pub method: String,
-    pub url: String,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub query: BTreeMap<String, QueryField>,
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    pub omit_empty_query: BTreeSet<String>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub body: BTreeMap<String, FieldType>,
-}
-
-fn is_zero(value: &u8) -> bool {
-    *value == 0
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct QueryField {
-    #[serde(flatten)]
-    pub field: FieldType,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub separator: Option<char>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct FieldType {
-    #[serde(rename = "type")]
-    pub scalar: Scalar,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub array: bool,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub properties: BTreeMap<String, FieldType>,
-}
-
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Scalar {
-    String,
-    Integer,
-    Number,
-    Boolean,
-    Object,
-}
+use std::collections::BTreeMap;
 
 impl FieldType {
     fn scalar_matches(&self, value: &Value) -> bool {
