@@ -12,6 +12,7 @@ use crate::model::*;
 use openapiv3::{OpenAPI, Operation, Parameter, ReferenceOr, Schema, SchemaKind, Type};
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 fn read_spec<T: serde::de::DeserializeOwned>(spec_path: &Path) -> Result<T, String> {
@@ -734,6 +735,20 @@ pub fn import(
     )
 }
 
+// New files can be regenerated from the spec, so skip the per-file disk sync.
+// Publish only complete YAML and never replace a file that appeared mid-import.
+fn create_import_yaml(path: &Path, value: &impl serde::Serialize) -> Result<bool, String> {
+    let parent = path.parent().ok_or("Missing import directory")?;
+    let yaml = serde_yaml::to_string(value).map_err(|e| e.to_string())?;
+    let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
+    temp.write_all(yaml.as_bytes()).map_err(|e| e.to_string())?;
+    match temp.persist_noclobber(path) {
+        Ok(_) => Ok(true),
+        Err(e) if e.error.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
+        Err(e) => Err(e.error.to_string()),
+    }
+}
+
 pub fn import_with_credentials(
     root: &Path,
     spec_path: &Path,
@@ -796,8 +811,12 @@ pub fn import_with_credentials(
             revision: String::new(),
         };
         protect(&mut req)?;
-        crate::loader::write_request(&req)?;
-        written += 1;
+        req.path.clear();
+        if create_import_yaml(&file, &req)? {
+            written += 1;
+        } else {
+            skipped += 1;
+        }
     }
 
     let env_created = if create_env && !env_name.trim().is_empty() {
@@ -819,11 +838,10 @@ pub fn import_with_credentials(
             let env = Env {
                 name: env_name.to_string(),
                 variables: vars,
-                path: env_path.to_string_lossy().to_string(),
+                path: String::new(),
                 revision: String::new(),
             };
-            crate::loader::write_env(&env)?;
-            Some(env_name.to_string())
+            create_import_yaml(&env_path, &env)?.then_some(env.name)
         } else {
             None
         }
@@ -923,6 +941,51 @@ components:
             assert!(import(&root, &spec, invalid.to_str().unwrap(), false, "", false).is_err());
         }
         assert!(!outside.exists());
+    }
+
+    #[test]
+    fn imports_boolean_hide_secret_without_unlocking_or_writing_runtime_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let spec = dir.path().join("spec.json");
+        let mut doc: serde_json::Value = serde_yaml::from_str(SPEC).unwrap();
+        doc["paths"]["/widgets/search"]["post"]["parameters"] = serde_json::json!([{
+            "in": "query", "name": "hide_secret", "schema": {"type": "boolean", "default": false}
+        }]);
+        std::fs::write(&spec, doc.to_string()).unwrap();
+        let stats = import_with_credentials(dir.path(), &spec, "", true, "Test", false, |req| {
+            assert!(!crate::credentials::has_literal_credentials(req));
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(stats.written, 1);
+        assert_eq!(stats.env_created.as_deref(), Some("Test"));
+        let collection = crate::loader::load_collection(dir.path()).unwrap();
+        let req = &collection.requests[0];
+        assert_eq!(req.http.params[0].value, "false");
+        assert_eq!(req.http.params[0].enabled, Some(true));
+        for path in [&req.path, &collection.envs[0].path] {
+            let raw = std::fs::read_to_string(path).unwrap();
+            assert!(!raw.contains(dir.path().to_str().unwrap()));
+        }
+    }
+
+    #[test]
+    fn import_preserves_a_file_created_after_the_initial_check() {
+        let dir = tempfile::tempdir().unwrap();
+        let spec = dir.path().join("spec.yaml");
+        std::fs::write(&spec, SPEC).unwrap();
+        let stats = import_with_credentials(dir.path(), &spec, "", false, "", false, |req| {
+            std::fs::write(&req.path, "external edit").unwrap();
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!((stats.written, stats.skipped_existing), (0, 1));
+        let folder = dir.path().join("widgets");
+        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 1);
+        assert_eq!(
+            std::fs::read_to_string(folder.join("search_widgets.yml")).unwrap(),
+            "external edit"
+        );
     }
 
     #[test]
@@ -1033,6 +1096,7 @@ components:
 #[cfg(test)]
 mod credential_import_tests {
     use super::*;
+
     #[test]
     fn credential_examples_are_protected_before_import_writes_files() {
         let dir = tempfile::tempdir().unwrap();
