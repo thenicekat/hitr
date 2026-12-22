@@ -1,344 +1,186 @@
 #![allow(non_snake_case)]
 
 use dioxus::prelude::*;
-
-// -----------------------------------------------------------------------------
-// JSON tree — virtual scroll edition.
-//
-// Instead of recursing into components per node, we flatten the JSON into a
-// Vec<Line> once. Each Line is one visible row. The renderer keeps track of
-// scroll position + viewport height, then mounts only the ~40 rows that fit
-// on screen (plus a small overscan buffer). Collapsing a node hides its
-// subtree by filtering the flat index list, which is O(n) once — not a re-diff
-// of thousands of components.
-// -----------------------------------------------------------------------------
+use serde_json::Value;
+use std::collections::HashSet;
 
 const ROW_HEIGHT: f64 = 20.0;
 const OVERSCAN: usize = 8;
 
-#[derive(Clone, PartialEq)]
 enum LineKind {
-    /// Object/array opening bracket. `id` is the node id; `count` is # children.
-    Open {
-        key: Option<String>,
-        id: usize,
-        is_array: bool,
-        count: usize,
-        trailing_comma: bool,
-    },
-    /// Closing bracket. `id` matches the Open. `trailing_comma` = need "," after.
-    Close {
-        id: usize,
-        is_array: bool,
-        trailing_comma: bool,
-    },
-    /// A leaf key/value line inside an object.
-    Kv {
-        key: Option<String>,
-        value: String,
-        class: &'static str,
-        trailing_comma: bool,
-    },
-    /// A leaf value line inside an array.
-    Item {
-        value: String,
-        class: &'static str,
-        trailing_comma: bool,
-    },
+    Open { is_array: bool, count: usize },
+    Close { is_array: bool },
+    Value { text: String, class: &'static str },
 }
 
-#[derive(Clone, PartialEq)]
 struct Line {
     depth: usize,
-    /// Chain of parent node ids from root to this line. Used to test collapse.
-    ancestors: Vec<usize>,
+    key: Option<String>,
+    trailing_comma: bool,
+    // Inclusive range: opening rows point to their closing bracket, other rows to themselves.
+    end: usize,
     kind: LineKind,
 }
 
-/// Flatten a JSON value into a linear sequence of visible lines.
-fn flatten(v: &serde_json::Value) -> Vec<Line> {
+fn flatten(value: &Value) -> Vec<Line> {
     let mut out = Vec::new();
-    let mut next_id = 0usize;
-    walk(v, 0, &[], None, true, &mut next_id, &mut out);
+    walk(value, 0, None, false, &mut out);
     out
 }
 
-fn walk(
-    v: &serde_json::Value,
-    depth: usize,
-    ancestors: &[usize],
-    key: Option<&str>,
-    is_last: bool,
-    next_id: &mut usize,
-    out: &mut Vec<Line>,
-) {
-    let key_str = key.map(|k| serde_json::to_string(k).unwrap_or_else(|_| format!("\"{}\"", k)));
-    let trailing = !is_last;
-    match v {
-        serde_json::Value::Object(obj) => {
-            let id = *next_id;
-            *next_id += 1;
-            let mut new_ancestors = ancestors.to_vec();
-            out.push(Line {
-                depth,
-                ancestors: new_ancestors.clone(),
-                kind: LineKind::Open {
-                    key: key_str,
-                    id,
-                    is_array: false,
-                    count: obj.len(),
-                    trailing_comma: trailing,
-                },
-            });
-            new_ancestors.push(id);
-            let entries: Vec<(&String, &serde_json::Value)> = obj.iter().collect();
-            let n = entries.len();
-            for (i, (k, val)) in entries.iter().enumerate() {
-                walk(
-                    val,
-                    depth + 1,
-                    &new_ancestors,
-                    Some(k.as_str()),
-                    i + 1 == n,
-                    next_id,
-                    out,
-                );
-            }
-            out.push(Line {
-                depth,
-                ancestors: ancestors.to_vec(),
-                kind: LineKind::Close {
-                    id,
-                    is_array: false,
-                    trailing_comma: trailing,
-                },
-            });
-        }
-        serde_json::Value::Array(arr) => {
-            let id = *next_id;
-            *next_id += 1;
-            let mut new_ancestors = ancestors.to_vec();
-            out.push(Line {
-                depth,
-                ancestors: new_ancestors.clone(),
-                kind: LineKind::Open {
-                    key: key_str,
-                    id,
-                    is_array: true,
-                    count: arr.len(),
-                    trailing_comma: trailing,
-                },
-            });
-            new_ancestors.push(id);
-            let n = arr.len();
-            for (i, item) in arr.iter().enumerate() {
-                walk(
-                    item,
-                    depth + 1,
-                    &new_ancestors,
-                    None,
-                    i + 1 == n,
-                    next_id,
-                    out,
-                );
-            }
-            out.push(Line {
-                depth,
-                ancestors: ancestors.to_vec(),
-                kind: LineKind::Close {
-                    id,
-                    is_array: true,
-                    trailing_comma: trailing,
-                },
-            });
-        }
-        serde_json::Value::Null => {
-            out.push(Line {
-                depth,
-                ancestors: ancestors.to_vec(),
-                kind: match key_str {
-                    Some(k) => LineKind::Kv {
-                        key: Some(k),
-                        value: "null".into(),
-                        class: "j-null",
-                        trailing_comma: trailing,
-                    },
-                    None => LineKind::Item {
-                        value: "null".into(),
-                        class: "j-null",
-                        trailing_comma: trailing,
-                    },
-                },
-            });
-        }
-        serde_json::Value::Bool(b) => {
-            let val = b.to_string();
-            out.push(Line {
-                depth,
-                ancestors: ancestors.to_vec(),
-                kind: match key_str {
-                    Some(k) => LineKind::Kv {
-                        key: Some(k),
-                        value: val,
-                        class: "j-bool",
-                        trailing_comma: trailing,
-                    },
-                    None => LineKind::Item {
-                        value: val,
-                        class: "j-bool",
-                        trailing_comma: trailing,
-                    },
-                },
-            });
-        }
-        serde_json::Value::Number(n) => {
-            let val = n.to_string();
-            out.push(Line {
-                depth,
-                ancestors: ancestors.to_vec(),
-                kind: match key_str {
-                    Some(k) => LineKind::Kv {
-                        key: Some(k),
-                        value: val,
-                        class: "j-num",
-                        trailing_comma: trailing,
-                    },
-                    None => LineKind::Item {
-                        value: val,
-                        class: "j-num",
-                        trailing_comma: trailing,
-                    },
-                },
-            });
-        }
-        serde_json::Value::String(s) => {
-            let val = serde_json::to_string(s).unwrap_or_else(|_| format!("\"{}\"", s));
-            out.push(Line {
-                depth,
-                ancestors: ancestors.to_vec(),
-                kind: match key_str {
-                    Some(k) => LineKind::Kv {
-                        key: Some(k),
-                        value: val,
-                        class: "j-str",
-                        trailing_comma: trailing,
-                    },
-                    None => LineKind::Item {
-                        value: val,
-                        class: "j-str",
-                        trailing_comma: trailing,
-                    },
-                },
-            });
-        }
-    }
-}
-
-/// Compute the list of line indices visible under the current `collapsed` set.
-/// A line is visible unless any of its ancestor ids is in collapsed. Skips
-/// entire subtrees efficiently by tracking a hide-until-close counter.
-fn line_matches(line: &Line, needle_lower: &str) -> bool {
-    match &line.kind {
-        LineKind::Open { key, .. } => key
-            .as_ref()
-            .is_some_and(|k| k.to_lowercase().contains(needle_lower)),
-        LineKind::Kv { key, value, .. } => {
-            key.as_deref()
-                .map(|k| k.to_lowercase().contains(needle_lower))
-                .unwrap_or(false)
-                || value.to_lowercase().contains(needle_lower)
-        }
-        LineKind::Item { value, .. } => value.to_lowercase().contains(needle_lower),
-        _ => false,
-    }
-}
-
-fn compute_visible(
-    lines: &[Line],
-    collapsed: &std::collections::HashSet<usize>,
-    query: &str,
-) -> Vec<usize> {
-    // Retain parent brackets for leaf matches and the complete subtree when
-    // the matching text is a container name. Only the viewport is mounted.
-    if !query.is_empty() {
-        let needle = query.to_lowercase();
-        let mut parents = std::collections::HashSet::new();
-        let mut keep = vec![false; lines.len()];
-        let mut subtree = None;
-        for (i, line) in lines.iter().enumerate() {
-            if let Some(root) = subtree {
-                keep[i] = true;
-                if matches!(line.kind, LineKind::Close { id, .. } if id == root) {
-                    subtree = None;
-                }
-            } else if line_matches(line, &needle) {
-                keep[i] = true;
-                parents.extend(line.ancestors.iter().copied());
-                if let LineKind::Open { id, .. } = line.kind {
-                    subtree = Some(id);
-                }
-            }
-        }
-        return lines
-            .iter()
-            .enumerate()
-            .filter_map(|(i, line)| {
-                let context = match &line.kind {
-                    LineKind::Open { id, .. } | LineKind::Close { id, .. } => parents.contains(id),
-                    _ => false,
-                };
-                (keep[i] || context).then_some(i)
-            })
-            .collect();
-    }
-
-    let mut out = Vec::with_capacity(lines.len());
-    let mut hide_ids: Vec<usize> = Vec::new();
-    for (i, line) in lines.iter().enumerate() {
-        // Are we inside a collapsed subtree? If any of this line's ancestors
-        // is currently in the hide stack, skip. Except the Open line of a
-        // collapsed node itself, which stays visible so user can toggle it.
-        let inside_hidden = hide_ids.iter().any(|h| line.ancestors.contains(h));
-        if !inside_hidden {
-            out.push(i);
-        }
-        match &line.kind {
-            LineKind::Open { id, .. } => {
-                if collapsed.contains(id) {
-                    hide_ids.push(*id);
-                }
-            }
-            LineKind::Close { id, .. } => {
-                if let Some(pos) = hide_ids.iter().position(|h| h == id) {
-                    hide_ids.remove(pos);
-                    // Also hide the Close row itself: rewind out if we just
-                    // pushed a Close under a collapse trigger. Simpler: drop
-                    // the last pushed index if it matches this Close.
-                    if !inside_hidden && out.last() == Some(&i) {
-                        out.pop();
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-    out
-}
-
-/// Compact summary label for a collapsed node.
-fn collapsed_summary(kind: &LineKind) -> String {
-    match kind {
-        LineKind::Open {
-            is_array: true,
-            count,
-            ..
-        } => format!("[ …{} items ]", count),
-        LineKind::Open {
+fn walk(value: &Value, depth: usize, key: Option<&str>, trailing_comma: bool, out: &mut Vec<Line>) {
+    let start = out.len();
+    let kind = match value {
+        Value::Object(obj) => LineKind::Open {
             is_array: false,
-            count,
-            ..
-        } => format!("{{ …{} keys }}", count),
-        _ => String::new(),
+            count: obj.len(),
+        },
+        Value::Array(arr) => LineKind::Open {
+            is_array: true,
+            count: arr.len(),
+        },
+        _ => LineKind::Value {
+            text: value.to_string(),
+            class: match value {
+                Value::Null => "j-null",
+                Value::Bool(_) => "j-bool",
+                Value::Number(_) => "j-num",
+                _ => "j-str",
+            },
+        },
+    };
+    out.push(Line {
+        depth,
+        key: key.map(|k| serde_json::to_string(k).unwrap()),
+        trailing_comma,
+        end: start,
+        kind,
+    });
+    match value {
+        Value::Object(obj) => {
+            for (i, (key, child)) in obj.iter().enumerate() {
+                walk(child, depth + 1, Some(key), i + 1 < obj.len(), out);
+            }
+        }
+        Value::Array(arr) => {
+            for (i, child) in arr.iter().enumerate() {
+                walk(child, depth + 1, None, i + 1 < arr.len(), out);
+            }
+        }
+        _ => return,
+    }
+    out[start].end = out.len();
+    out.push(Line {
+        depth,
+        key: None,
+        trailing_comma,
+        end: out.len(),
+        kind: LineKind::Close {
+            is_array: value.is_array(),
+        },
+    });
+}
+
+#[derive(PartialEq)]
+struct Visible {
+    rows: Vec<usize>,
+    matches: usize,
+}
+
+fn compute_visible(lines: &[Line], collapsed: &HashSet<usize>, query: &str) -> Visible {
+    if query.is_empty() {
+        let mut rows = Vec::new();
+        let mut i = 0;
+        while i < lines.len() {
+            rows.push(i);
+            i = if collapsed.contains(&i) {
+                lines[i].end + 1
+            } else {
+                i + 1
+            };
+        }
+        return Visible { rows, matches: 0 };
+    }
+
+    // A matching key includes its subtree. Other matches need only the enclosing brackets.
+    let needle = query.to_lowercase();
+    let contains = |text: &str| text.to_lowercase().contains(&needle);
+    let mut keep = vec![false; lines.len()];
+    let mut parents = Vec::<usize>::new();
+    let mut matches = 0;
+    for (i, line) in lines.iter().enumerate() {
+        parents.truncate(line.depth);
+        if line.key.as_deref().is_some_and(contains)
+            || matches!(&line.kind, LineKind::Value { text, .. } if contains(text))
+        {
+            matches += 1;
+            keep[i..=line.end].fill(true);
+            for &parent in &parents {
+                keep[parent] = true;
+                keep[lines[parent].end] = true;
+            }
+        }
+        if matches!(line.kind, LineKind::Open { .. }) {
+            parents.push(i);
+        }
+    }
+    let rows = keep
+        .into_iter()
+        .enumerate()
+        .filter_map(|(i, show)| show.then_some(i))
+        .collect();
+    Visible { rows, matches }
+}
+
+fn render_line(
+    line: &Line,
+    position: usize,
+    searching: bool,
+    mut collapsed: Signal<HashSet<usize>>,
+) -> Element {
+    let pad = line.depth * 16 + 70;
+    let is_collapsed = !searching && collapsed.read().contains(&position);
+    let tail = if line.trailing_comma { "," } else { "" };
+    rsx! {
+        div {
+            class: "j-row",
+            "data-line": "{position + 1}",
+            style: "padding-left: {pad}px",
+            if matches!(line.kind, LineKind::Open { .. }) {
+                button {
+                    class: "j-toggle",
+                    aria_expanded: !is_collapsed,
+                    disabled: searching,
+                    aria_label: if is_collapsed { "Expand JSON" } else { "Collapse JSON" },
+                    onclick: move |_| {
+                        let mut ids = collapsed.write();
+                        if !ids.insert(position) {
+                            ids.remove(&position);
+                        }
+                    },
+                    crate::icons::Icon { symbol: crate::icons::Symbol::Down }
+                }
+            }
+            if let Some(label) = &line.key {
+                span { class: "j-key", "{label}" }
+                span { class: "j-punct", ": " }
+            }
+            match &line.kind {
+                LineKind::Open { is_array, count } if is_collapsed => {
+                    let summary = if *is_array { format!("[ …{count} items ]") } else { format!("{{ …{count} keys }}") };
+                    rsx! { span { class: "j-summary", "{summary}{tail}" } }
+                }
+                LineKind::Open { is_array, .. } => {
+                    let brace = if *is_array { "[" } else { "{" };
+                    rsx! { span { class: "j-punct", "{brace}" } }
+                }
+                LineKind::Close { is_array } => {
+                    let brace = if *is_array { "]" } else { "}" };
+                    rsx! { span { class: "j-punct", "{brace}{tail}" } }
+                }
+                LineKind::Value { text, class } => rsx! { span { class: "{class}", "{text}{tail}" } },
+            }
+        }
     }
 }
 
@@ -356,20 +198,20 @@ pub(super) fn JsonTree(text: String, mut search_open: Signal<bool>) -> Element {
             pre { class: "body-json", "{text}" }
         };
     }
-    let mut collapsed = use_signal(|| {
+    let collapsed = use_signal(|| {
         lines
             .peek()
             .iter()
-            .filter_map(|line| match line.kind {
-                LineKind::Open {
-                    id,
-                    count,
-                    is_array,
-                    ..
-                } if line.depth >= 4 || (line.depth > 0 && is_array && count > 20) => Some(id),
+            .enumerate()
+            .filter_map(|(id, line)| match line.kind {
+                LineKind::Open { count, is_array }
+                    if line.depth >= 4 || (line.depth > 0 && is_array && count > 20) =>
+                {
+                    Some(id)
+                }
                 _ => None,
             })
-            .collect::<std::collections::HashSet<_>>()
+            .collect::<HashSet<_>>()
     });
     let mut scroll_top = use_signal(|| 0.0f64);
     let mut viewport_h = use_signal(|| 400.0f64);
@@ -387,18 +229,7 @@ pub(super) fn JsonTree(text: String, mut search_open: Signal<bool>) -> Element {
     });
     let visible =
         use_memo(move || compute_visible(&lines.read(), &collapsed.read(), &query.read()));
-    let match_count = use_memo(move || {
-        let q = query.read();
-        if q.is_empty() {
-            return 0usize;
-        }
-        let needle = q.to_lowercase();
-        lines
-            .read()
-            .iter()
-            .filter(|l| line_matches(l, &needle))
-            .count()
-    });
+    let match_count = visible.read().matches;
 
     rsx! {
         div { class: "json-tree-wrap",
@@ -427,7 +258,7 @@ pub(super) fn JsonTree(text: String, mut search_open: Signal<bool>) -> Element {
                     }
                     if !query.read().is_empty() {
                         span { class: "muted small", role: "status",
-                            if match_count() == 1 {
+                            if match_count == 1 {
                                 "1 match"
                             } else {
                                 "{match_count} matches"
@@ -451,9 +282,7 @@ pub(super) fn JsonTree(text: String, mut search_open: Signal<bool>) -> Element {
                         viewport_h.set(size.height);
                     }
                 },
-                onscroll: move |e| {
-                    // Dioxus scroll event carries no delta by default; read from DOM.
-                    let _ = e;
+                onscroll: move |_| {
                     if let Some(el) = web_sys::window()
                         .and_then(|w| w.document())
                         .and_then(|d| d.query_selector(".json-viewport").ok().flatten())
@@ -462,125 +291,25 @@ pub(super) fn JsonTree(text: String, mut search_open: Signal<bool>) -> Element {
                     }
                 },
                 {
-                    // Snapshot only the window we need — cloning the entire lines
-                    // Vec on every scroll tick pegs the CPU on large responses.
-                    let vis_r = visible.read();
-                    let total_h = vis_r.len() as f64 * ROW_HEIGHT;
+                    let visible = visible.read();
+                    let rows = &visible.rows;
+                    let lines = lines.read();
+                    let searching = !query.read().is_empty();
+                    let total_h = rows.len() as f64 * ROW_HEIGHT;
                     let start = ((*scroll_top.read() / ROW_HEIGHT) as usize)
                         .saturating_sub(OVERSCAN)
-                        .min(vis_r.len());
+                        .min(rows.len());
                     let visible_count = (*viewport_h.read() / ROW_HEIGHT).ceil() as usize
                         + OVERSCAN * 2;
-                    let end = (start + visible_count).min(vis_r.len());
+                    let end = (start + visible_count).min(rows.len());
                     let offset_y = start as f64 * ROW_HEIGHT;
-                    let window_indices: Vec<usize> = vis_r[start..end].to_vec();
-                    drop(vis_r);
-                    let lines_r = lines.read();
-                    let window: Vec<Line> = window_indices
-                        .iter()
-                        .map(|&i| lines_r[i].clone())
-                        .collect();
-                    drop(lines_r);
                     rsx! {
-                        div { class: "json-spacer", style: "height: {total_h}px; position: relative;",
+                        div { class: "json-spacer", style: "height: {total_h}px",
                             div {
                                 class: "json-window",
-                                style: "position: absolute; top: {offset_y}px; left: 0; right: 0;",
-                                for (line, position) in window.iter().zip(window_indices) {
-                                    {
-                                        let line = line.clone();
-                                        let pad = line.depth * 16;
-                                        let comma = |t: bool| if t { "," } else { "" };
-                                        let row = match &line.kind {
-                                            LineKind::Open { key, id, is_array, count: _, trailing_comma } => {
-                                                let searching = !query.read().is_empty();
-                                                let is_col = !searching && collapsed.read().contains(id);
-                                                let node_id = *id;
-
-                                                let brace = if *is_array { "[" } else { "{" };
-                                                let summary = if is_col {
-                                                    collapsed_summary(&line.kind)
-                                                } else {
-                                                    String::new()
-                                                };
-                                                let tail = comma(is_col && *trailing_comma);
-                                                rsx! {
-                                                    div {
-                                                        class: "j-row",
-                                                        "data-line": "{position + 1}",
-                                                        style: "padding-left: {pad + 70}px",
-                                                        button {
-                                                            class: "j-toggle",
-                                                            aria_expanded: !is_col,
-                                                            disabled: searching,
-                                                            aria_label: if is_col { "Expand JSON" } else { "Collapse JSON" },
-                                                            onclick: move |_| {
-                                                                let mut s = collapsed.read().clone();
-                                                                if !s.insert(node_id) {
-                                                                    s.remove(&node_id);
-                                                                }
-                                                                collapsed.set(s);
-                                                            },
-                                                            crate::icons::Icon { symbol: crate::icons::Symbol::Down }
-                                                        }
-                                                        if let Some(label) = key {
-                                                            span { class: "j-key", "{label}" }
-                                                            span { class: "j-punct", ": " }
-                                                        }
-                                                        if is_col {
-                                                            span { class: "j-summary", "{summary}{tail}" }
-                                                        } else {
-                                                            span { class: "j-punct", "{brace}" }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                            LineKind::Close { id: _, is_array, trailing_comma } => {
-                                                let brace = if *is_array { "]" } else { "}" };
-                                                let tail = comma(*trailing_comma);
-                                                rsx! {
-                                                    div {
-                                                        class: "j-row",
-                                                        "data-line": "{position + 1}",
-                                                        style: "padding-left: {pad + 70}px",
-                                                        span { class: "j-punct", "{brace}{tail}" }
-                                                    }
-                                                }
-                                            }
-                                            LineKind::Kv { key, value, class, trailing_comma } => {
-                                                let tail = comma(*trailing_comma);
-                                                let k = key.clone().unwrap_or_default();
-                                                let cls = *class;
-                                                let v = value.clone();
-                                                rsx! {
-                                                    div {
-                                                        class: "j-row",
-                                                        "data-line": "{position + 1}",
-                                                        style: "padding-left: {pad + 70}px",
-                                                        span { class: "j-key", "{k}" }
-                                                        span { class: "j-punct", ": " }
-                                                        span { class: "{cls}", "{v}{tail}" }
-                                                    }
-                                                }
-                                            }
-                                            LineKind::Item { value, class, trailing_comma } => {
-                                                let tail = comma(*trailing_comma);
-                                                let cls = *class;
-                                                let v = value.clone();
-                                                rsx! {
-                                                    div {
-                                                        class: "j-row",
-                                                        "data-line": "{position + 1}",
-                                                        style: "padding-left: {pad + 70}px",
-                                                        span { class: "{cls}", "{v}{tail}" }
-                                                    }
-                                                }
-                                            }
-                                        };
-                                        rsx! {
-                                            {row}
-                                        }
-                                    }
+                                style: "top: {offset_y}px",
+                                for &position in &rows[start..end] {
+                                    {render_line(&lines[position], position, searching, collapsed)}
                                 }
                             }
                         }
@@ -600,25 +329,51 @@ mod tests {
     fn nested_keys_are_searchable_and_keep_balanced_subtrees() {
         let lines = flatten(&json!({"records": [{"name": "Alex"}], "z": 3}));
         let collapsed = [1].into_iter().collect();
-        assert_eq!(compute_visible(&lines, &collapsed, ""), vec![0, 1, 6, 7]);
+        assert_eq!(
+            compute_visible(&lines, &collapsed, "").rows,
+            vec![0, 1, 6, 7]
+        );
         for term in ["RECORDS", "alex"] {
             assert_eq!(
-                compute_visible(&lines, &collapsed, term),
+                compute_visible(&lines, &collapsed, term).rows,
                 vec![0, 1, 2, 3, 4, 5, 7]
             );
         }
+        assert_eq!(lines[1].key.as_deref(), Some("\"records\""));
+        assert!(lines[1].trailing_comma);
         assert!(
-            matches!(&lines[1].kind, LineKind::Open { key: Some(key), trailing_comma: true, .. } if key == "\"records\"")
+            compute_visible(&lines, &collapsed, "unknown")
+                .rows
+                .is_empty()
         );
-        assert!(compute_visible(&lines, &collapsed, "unknown").is_empty());
     }
 
     #[test]
     fn matching_an_empty_container_keeps_its_name_and_both_brackets() {
         let lines = flatten(&json!({"a": {}, "b": []}));
         assert_eq!(
-            compute_visible(&lines, &Default::default(), "b"),
+            compute_visible(&lines, &Default::default(), "b").rows,
             vec![0, 3, 4, 5]
         );
+    }
+
+    #[test]
+    fn expanding_an_outer_array_preserves_inner_collapses() {
+        let lines = flatten(&json!([[true, null], [1, "two"]]));
+        let mut collapsed = HashSet::from([0, 1, 5]);
+        assert_eq!(compute_visible(&lines, &collapsed, "").rows, [0]);
+        collapsed.remove(&0);
+        assert_eq!(compute_visible(&lines, &collapsed, "").rows, [0, 1, 5, 9]);
+        let found = compute_visible(&lines, &collapsed, "T");
+        assert_eq!(found.rows, [0, 1, 2, 4, 5, 7, 8, 9]);
+        assert_eq!(found.matches, 2);
+    }
+
+    #[test]
+    fn search_counts_matching_rows_inside_a_matching_container() {
+        let lines = flatten(&json!({"a": {"a": "a", "b": 2}, "c": 3}));
+        let found = compute_visible(&lines, &HashSet::new(), "a");
+        assert_eq!(found.rows, [0, 1, 2, 3, 4, 6]);
+        assert_eq!(found.matches, 2);
     }
 }
