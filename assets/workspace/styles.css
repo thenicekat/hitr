@@ -532,7 +532,7 @@ input:focus, textarea:focus { outline: none; }
 
 /* Catalog responds to the workspace width, independent of the sidebar. */
 .plugin-content:has(.catalog-header) {max-width:980px}
-.catalog-header {display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:20px 0 26px}
+.catalog-header {display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-bottom:26px}
 .plugins-page .catalog-header h1 {margin:0 auto 0 0;font-weight:560}
 .catalog-header .plugin-search {flex:0 1 244px;border-radius:24px;background:transparent;border:1px solid var(--border)}
 .catalog-header .catalog-add {background:var(--fg);color:var(--bg);border-radius:24px;padding:8px 14px}

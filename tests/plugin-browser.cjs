@@ -190,7 +190,9 @@ async function run() {
       await pluginsTab.click();
       assert.equal(await pluginsTab.getAttribute('aria-selected'), 'true');
       assert.equal(await page.locator('#workspace-requests').isVisible(), false);
-      await page.locator('.plugin-back').click();
+      await page.locator('.catalog-header').waitFor();
+      assert.equal(await page.locator('.plugin-back').count(), 0);
+      await page.getByRole('tab', { name: 'Requests', exact: true }).click();
       await page.locator('#workspace-requests:visible').waitFor();
       await pluginsTab.click();
       await page.locator('[data-plugin=github]').waitFor();

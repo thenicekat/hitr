@@ -992,7 +992,6 @@ pub fn App() -> Element {
                         visible: plugins_visible,
                         page: plugin_page,
                         locked: vault_locked(),
-                        on_back: move |_| page.set(Page::Requests),
                         on_unlock: move |_| unlocking.set(true),
                         on_toast: move |message| toast.set(Some(message)),
                     }

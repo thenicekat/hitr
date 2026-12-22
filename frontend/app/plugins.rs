@@ -32,7 +32,6 @@ enum Action {
 #[component]
 pub(super) fn Plugins(
     visible: Memo<bool>,
-    on_back: EventHandler<()>,
     mut page: Signal<Option<Provider>>,
     locked: bool,
     on_unlock: EventHandler<()>,
@@ -189,17 +188,13 @@ pub(super) fn Plugins(
     rsx! {
         main { id:"workspace-plugins", class: "plugins-page", role:"tabpanel", aria_labelledby: "workspace-plugins-tab", tabindex: "0",
             div { class: "plugin-content",
-                button {
-                    class: "btn ghost plugin-back",
-                    onclick: move |_| { if page().is_some() { page.set(None) } else { on_back.call(()) } },
-                    Icon { symbol: Symbol::Back }
-                    if page().is_some() {
-                        "Plugins"
-                    } else {
-                        "Back to requests"
-                    }
-                }
                 if let (Some(plugin), Some(info)) = (selected, state.as_ref()) {
+                    button {
+                        class: "btn ghost plugin-back",
+                        onclick: move |_| page.set(None),
+                        Icon { symbol: Symbol::Back }
+                        "Plugins"
+                    }
                     {
                         let provider = plugin.provider;
                         rsx! {
