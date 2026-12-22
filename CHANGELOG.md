@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 0.5.7 (2026-12-22)
+
+- Browse notes in the workspace sidebar. Press **⌘F** to search titles and text in either window, then use the arrow keys and Enter to open a match.
+- Pin notes, organize them in folders, and filter for open tasks or reminders.
+- Add code blocks, quotes, and strikethrough in the editor. Find **Hide completed tasks** in Note options.
+- Keep the floating button circular with a smaller Hitr logo. Use the Requests tab to leave the Plugins catalog.
+- Unlock the vault in Hitr’s floating window when an MCP call is blocked. The password stays in Hitr. Retry the call after unlocking.
+
 ## 0.5.6 (2026-12-17)
 
 - Open Settings from the top bar and adjust appearance and tint inside Settings.
