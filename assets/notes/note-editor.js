@@ -119,9 +119,10 @@ function decorate() {
       trailingBreak = node;
     }
     if (remind.nextSibling !== trailingBreak) line.insertBefore(remind, trailingBreak);
-    remind.hidden = done || (!line.dataset.remindAt && !noteContent.plain(line.innerHTML).trim());
+    const label = noteContent.plain(line.innerHTML);
+    remind.hidden = done || (!line.dataset.remindAt && !label.trim());
     remind.textContent = reminderLabel(line);
-    remind.setAttribute('aria-label', `Remind me about ${noteContent.plain(line.innerHTML).split('\n')[0] || 'this line'}`);
+    remind.setAttribute('aria-label', `Remind me about ${label.split('\n')[0] || 'this line'}`);
     remind.title = line.dataset.remindAt ? new Date(Number(line.dataset.remindAt)).toLocaleString() : 'Set a subtle reminder';
     line.querySelectorAll(':scope > .line-check').forEach(element => { if (element !== check) element.remove(); });
     line.querySelectorAll(':scope > .line-remind').forEach(element => { if (element !== remind) element.remove(); });
@@ -156,8 +157,8 @@ function decorate() {
 
 function notify() {
   decorate();
-  const html = noteContent.clean(root.innerHTML);
-  dioxus.send({ html, plain: noteContent.plain(html), lines: noteContent.outline(html) });
+  dioxus.send(noteContent.inspect(root.innerHTML, true));
+  onSelection();
 }
 
 function closePopup() {
@@ -458,7 +459,9 @@ toolbar.addEventListener('click', event => {
     stackId: line.dataset.stackId,
   } : null;
   root.focus();
-  document.execCommand(button.dataset.command, false, button.dataset.value || null);
+  const value = button.dataset.command === 'formatBlock' && button.getAttribute('aria-pressed') === 'true'
+    ? 'p' : button.dataset.value;
+  document.execCommand(button.dataset.command, false, value || null);
   // Formatting a paragraph as a heading/list may replace the block node.
   // Keep the actionable line's identity and deadline on that replacement.
   const replacement = lineAtCursor();
@@ -470,8 +473,56 @@ toolbar.addEventListener('click', event => {
   notify();
 });
 
-const onSelection = () => { const line = lineAtCursor(); if (line) selectedLine = line; };
-const onKey = event => { if (event.key === 'Escape' && popupLine) { const line = popupLine; closePopup(); putCaret(line); } };
+function onSelection() {
+  if (!root.contains(window.getSelection()?.anchorNode)) return;
+  const line = lineAtCursor();
+  if (line) selectedLine = line;
+  for (const button of toolbar.querySelectorAll('[data-command]')) {
+    const command = button.dataset.command;
+    const pressed = command === 'formatBlock'
+      ? document.queryCommandValue(command) === button.dataset.value
+      : document.queryCommandState(command);
+    button.setAttribute('aria-pressed', String(pressed));
+  }
+  toolbar.querySelector('[data-action="task"]')?.setAttribute('aria-pressed', String(!!line?.dataset.taskId));
+}
+
+function onKey(event) {
+  if (event.key === 'Escape' && popupLine) {
+    const line = popupLine;
+    closePopup();
+    putCaret(line);
+    return;
+  }
+  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'f') {
+    if (!root.getClientRects().length || popupHost.firstChild || document.querySelector('.preferences, .modal-bg')) return;
+    event.preventDefault();
+    const search = document.getElementById('note-search');
+    if (search) {
+      if (!search.getClientRects().length) document.querySelector('.window-tools .sidebar-toggle')?.click();
+      requestAnimationFrame(() => { search.focus(); search.select(); });
+    }
+    else document.getElementById('browse-notes')?.click();
+    return;
+  }
+  const target = event.target;
+  if (event.isComposing || !target.matches?.('#note-search, .note-result')) return;
+  const search = document.getElementById('note-search');
+  const results = document.querySelector('.note-results');
+  if (target === search && event.key === 'Enter') {
+    event.preventDefault();
+    results.firstElementChild?.click();
+  } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+    event.preventDefault();
+    if (target === search) {
+      (event.key === 'ArrowDown' ? results.firstElementChild : results.lastElementChild)?.focus();
+    } else if (event.key === 'ArrowUp') {
+      (target.previousElementSibling || search).focus();
+    } else {
+      (target.nextElementSibling || search).focus();
+    }
+  }
+}
 document.addEventListener('selectionchange', onSelection);
 document.addEventListener('keydown', onKey);
 const revealObserver = new MutationObserver(reveal);

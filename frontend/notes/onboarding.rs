@@ -50,7 +50,7 @@ pub fn Onboarding(
         link { rel: "stylesheet", href: CSS }
         div { class: "onboarding", role: "region", aria_label: "Getting started",
             header { class: "onboarding-header", "data-tauri-drag-region": "",
-                span { class: "note-icon", aria_hidden: "true" }
+                img { class: "app-icon", src: super::APP_ICON, alt: "" }
                 span { "Welcome to Hitr" }
                 if floating {
                     button { class: "onboarding-preview-button", disabled: busy, onclick: move |_| on_apis.call(()), "Open APIs" }
@@ -109,7 +109,7 @@ pub fn Onboarding(
                                 class: if glowing() { "bubble is-due" } else { "bubble" },
                                 role: "img",
                                 aria_label: if glowing() { "Floating icon with a reminder glow" } else { "Floating notes icon" },
-                                span { class: "note-icon", aria_hidden: "true" }
+                                img { src: super::APP_ICON, alt: "" }
                             }
                             button {
                                 class: "onboarding-preview-button",
@@ -147,16 +147,10 @@ pub fn Onboarding(
                                     title: "Preview API access",
                                     aria_label: "Preview API access",
                                     onclick: move |_| api_preview.set(true),
-                                    svg {
-                                        width: "15", height: "15", view_box: "0 0 24 24",
-                                        fill: "none", stroke: "currentColor", stroke_width: "1.6",
-                                        stroke_linecap: "round", stroke_linejoin: "round",
-                                        "aria-hidden": "true",
-                                        path { d: "m8 7-5 5 5 5m8-10 5 5-5 5m-3-14-2 18" }
-                                    }
+                                    "APIs"
                                 }
                             }
-                            p { "The code icon in your note header opens APIs." }
+                            p { "Choose APIs in the note header to open your requests." }
                         }
                     }
                     p { class: "onboarding-hint", "Try switching views here. Your notes save as you type." }

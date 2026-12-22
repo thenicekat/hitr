@@ -63,7 +63,13 @@ Use a request's actions menu to copy cURL, duplicate it as a draft, or move it t
 
 ## Notes, tasks and reminders
 
-Open **Notes** in the top bar or click the floating icon when the main window is closed. Use the checkbox button to make a task and **Remind** beside it to choose a time. The note footer shows due reminders and takes you to the matching line. The floating icon also glows when a reminder is due.
+Open **Notes** to see the note list in the sidebar and edit the selected note on the right. In the floating window, click the note title to see the same list. Press **⌘F** to search titles and text. Use the arrow keys to choose a result, Enter to open it, or Escape to resume writing.
+
+Choose **Organize note** to pin a note or move it to a folder. Type a new folder name to create one. Clearing the name removes the note from its folder. The **All notes** menu filters by folder, pinned notes, open tasks, or reminders.
+
+The formatting toolbar includes headings, quotes, code blocks, strikethrough, lists and links. Use **Note options** to hide completed tasks.
+
+Use the checkbox button to make a task and **Remind** beside it to choose a time. The note footer shows due reminders and takes you to the matching line. The floating icon also glows when a reminder is due.
 
 ## Links in notes
 
@@ -75,9 +81,9 @@ Paste a complete HTTP or HTTPS address to insert a link. To link existing text, 
 
 | Shortcut | Action |
 |---|---|
-| ⌘N | Open the API draft |
+| ⌘N | Create a note in the Notes tab or open the API draft elsewhere |
 | ⌘K | Search requests and actions in the API workspace |
-| ⌘F | Find in the JSON response |
+| ⌘F | Search notes or find text in the JSON response |
 | ⌘\ | Show or hide the sidebar |
 | ⌘Enter | Send the current request |
 | ⌘S | Save the current API request immediately |

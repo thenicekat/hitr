@@ -1417,6 +1417,7 @@ pub fn run() {
             notes_store::load_notes,
             notes_store::finish_onboarding,
             notes_store::save_note,
+            notes_store::save_note_details,
             notes_store::create_note,
             notes_store::select_note,
             notes_store::delete_note,

@@ -61,3 +61,36 @@ test('workspace tabs activate independently of the request editor tabs', t => {
   }
   assert.deepEqual(activations, ['Agent Access & Environments', 'Plugins', 'Notes', 'Requests']);
 });
+
+test('request shortcuts follow the active tab and never click Cancel', t => {
+  const dom = new JSDOM(`
+    <div class="request-workspace">
+      <button id="save-request"></button><button id="send-request"></button>
+    </div>
+    <button id="quick-actions"></button><button id="new-request"></button>
+    <div id="workspace-notes" hidden><button class="new-note" id="new-note"></button></div>
+  `, { runScripts: 'outside-only' });
+  const { window } = dom;
+  t.after(() => window.close());
+  const { document } = window;
+  const clicks = [];
+  const press = (key, target = document.body) => target.dispatchEvent(
+    new window.KeyboardEvent('keydown', { key, metaKey: true, bubbles: true, cancelable: true })
+  );
+  document.addEventListener('click', e => clicks.push(e.target.id));
+  window.eval(readFileSync(join(__dirname, '../assets/workspace/workspace.js'), 'utf8'));
+
+  assert.equal(press('Enter'), false);
+  assert.equal(press('S'), false);
+  document.querySelector('#send-request').id = 'cancel-request';
+  press('Enter');
+  press('n');
+  document.querySelector('.request-workspace').hidden = true;
+  document.querySelector('#workspace-notes').hidden = false;
+  press('n');
+  assert.equal(press('s'), true);
+  assert.equal(press('k', document.querySelector('#workspace-notes')), true);
+  document.body.appendChild(document.createElement('div')).className = 'modal-bg';
+  assert.equal(press('k'), true);
+  assert.deepEqual(clicks, ['send-request', 'save-request', 'new-request', 'new-note']);
+});

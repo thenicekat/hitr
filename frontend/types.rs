@@ -52,31 +52,9 @@ pub enum McpStatus {
 mod preferences;
 pub use preferences::{NotesPreferences, Tint};
 
-#[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct SavedNote {
-    pub id: String,
-    pub title: String,
-    pub html: String,
-}
-#[derive(serde::Deserialize)]
-pub struct DeletedNote {
-    pub note: SavedNote,
-}
-#[derive(serde::Deserialize)]
-pub struct NotesBook {
-    pub active_id: String,
-    pub notes: Vec<SavedNote>,
-    #[serde(default = "already_onboarded")]
-    pub onboarding_complete: bool,
-    #[serde(default)]
-    pub deleted_note: Option<DeletedNote>,
-    #[serde(default)]
-    pub warning: Option<String>,
-}
-
-fn already_onboarded() -> bool {
-    true
-}
+#[path = "../shared/notes.rs"]
+mod notes;
+pub use notes::{NoteDetails, NotesBook, SavedNote};
 
 #[derive(Clone, PartialEq, Deserialize)]
 pub struct AgentCall {

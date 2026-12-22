@@ -123,6 +123,7 @@ command!(finish_onboarding() -> ());
 command!(create_note() -> NotesBook);
 command!(select_note<'a>(id: &'a str) -> NotesBook);
 command!(save_note<'a>(id: &'a str, text: &'a str, title: &'a str) -> ());
+command!(save_note_details<'a>(id: &'a str, details: &'a NoteDetails) -> ());
 command!(delete_note<'a>(id: &'a str, text: &'a str, title: &'a str) -> NotesBook);
 command!(restore_deleted_note() -> NotesBook);
 command!(dismiss_deleted_note() -> NotesBook);

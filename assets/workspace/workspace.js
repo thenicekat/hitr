@@ -1,76 +1,83 @@
-// Native-feeling keyboard navigation and consistent dialog behavior.
+// Installed once when Dioxus mounts the workspace.
 (() => {
-  const seen = new WeakSet();
-  const attach = () => {
-    const divider=document.getElementById('response-divider');
-    if(divider && !seen.has(divider)) {
-      seen.add(divider);
-      const panel=divider.closest('.request-workspace');
-      const editor=panel.querySelector('.req-editor');
-      // Read the rendered layout so resizing follows the narrow-window fallback.
-      const sideBySide=()=>getComputedStyle(divider).cursor==='col-resize';
-      const available = () => {
-        const style = getComputedStyle(panel);
-        return {
-          width: panel.clientWidth - parseFloat(style.paddingRight),
-          height: panel.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom),
-        };
+  const divider = document.getElementById('response-divider');
+  if (divider) {
+    const panel=divider.closest('.request-workspace');
+    const editor=panel.querySelector('.req-editor');
+    // Read the rendered layout so resizing follows the narrow-window fallback.
+    const sideBySide=()=>getComputedStyle(divider).cursor==='col-resize';
+    const available = () => {
+      const style = getComputedStyle(panel);
+      return {
+        width: panel.clientWidth - parseFloat(style.paddingRight),
+        height: panel.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom),
       };
-      const resize=value=>{
-        const size = available();
-        if(sideBySide()) {
-          const width=Math.max(420,Math.min(size.width-332,value));
-          panel.style.setProperty('--request-share',`${width/size.width*100}%`);
-        } else {
-          panel.style.setProperty('--editor-height',`${Math.max(220,Math.min(size.height*.7,value))}px`);
-        }
-        updateSeparator();
-      };
-      const updateSeparator=()=>{
-        const horizontal=sideBySide(), size=available();
-        divider.setAttribute('aria-orientation',horizontal?'vertical':'horizontal');
-        divider.setAttribute('aria-valuemin',horizontal?'420':'220');
-        divider.setAttribute('aria-valuemax',String(Math.round(horizontal?size.width-332:size.height*.7)));
-        divider.setAttribute('aria-valuenow',String(Math.round(horizontal?editor.offsetWidth:editor.offsetHeight)));
-      };
-      divider.addEventListener('pointerdown',event=>{
-        if(event.button!==0)return;
-        event.preventDefault();divider.setPointerCapture(event.pointerId);
-      });
-      divider.addEventListener('pointermove',event=>{
-        if(!divider.hasPointerCapture(event.pointerId))return;
-        const rect=panel.getBoundingClientRect();
-        resize(sideBySide()?event.clientX-rect.left:event.clientY-rect.top-parseFloat(getComputedStyle(panel).paddingTop));
-      });
-      divider.addEventListener('pointerup',event=>{
-        if(divider.hasPointerCapture(event.pointerId))divider.releasePointerCapture(event.pointerId);
-      });
-      divider.addEventListener('keydown',event=>{
-        const horizontal=sideBySide();
-        const decrease=horizontal?'ArrowLeft':'ArrowUp', increase=horizontal?'ArrowRight':'ArrowDown';
-        if(event.key===decrease||event.key===increase){
-          event.preventDefault();resize((horizontal?editor.offsetWidth:editor.offsetHeight)+(event.key===decrease?-24:24));
-        }
-      });
-      // Keep accessibility attribute writes out of the WebKit layout pass.
-      let pending = 0;
-      const observer = new ResizeObserver(() => {
-        if (!pending) pending = requestAnimationFrame(() => {
-          pending = 0;
-          updateSeparator();
-        });
-      });
-      observer.observe(panel);observer.observe(editor);
+    };
+    const resize=value=>{
+      const size = available();
+      if(sideBySide()) {
+        const width=Math.max(420,Math.min(size.width-332,value));
+        panel.style.setProperty('--request-share',`${width/size.width*100}%`);
+      } else {
+        panel.style.setProperty('--editor-height',`${Math.max(220,Math.min(size.height*.7,value))}px`);
+      }
       updateSeparator();
-    }
-  };
-  // Only remount the divider behavior when the workspace mounts, not on each
-  // virtualized JSON row. Popovers retain their Dioxus state and native focus.
-  const mounting = new MutationObserver(() => {
-    if (window.document?.getElementById('response-divider')) { attach(); mounting.disconnect(); }
+    };
+    const updateSeparator=()=>{
+      const horizontal=sideBySide(), size=available();
+      divider.setAttribute('aria-orientation',horizontal?'vertical':'horizontal');
+      divider.setAttribute('aria-valuemin',horizontal?'420':'220');
+      divider.setAttribute('aria-valuemax',String(Math.round(horizontal?size.width-332:size.height*.7)));
+      divider.setAttribute('aria-valuenow',String(Math.round(horizontal?editor.offsetWidth:editor.offsetHeight)));
+    };
+    divider.addEventListener('pointerdown',event=>{
+      if(event.button!==0)return;
+      event.preventDefault();divider.setPointerCapture(event.pointerId);
+    });
+    divider.addEventListener('pointermove',event=>{
+      if(!divider.hasPointerCapture(event.pointerId))return;
+      const rect=panel.getBoundingClientRect();
+      resize(sideBySide()?event.clientX-rect.left:event.clientY-rect.top-parseFloat(getComputedStyle(panel).paddingTop));
+    });
+    divider.addEventListener('pointerup',event=>{
+      if(divider.hasPointerCapture(event.pointerId))divider.releasePointerCapture(event.pointerId);
+    });
+    divider.addEventListener('keydown',event=>{
+      const horizontal=sideBySide();
+      const decrease=horizontal?'ArrowLeft':'ArrowUp', increase=horizontal?'ArrowRight':'ArrowDown';
+      if(event.key===decrease||event.key===increase){
+        event.preventDefault();resize((horizontal?editor.offsetWidth:editor.offsetHeight)+(event.key===decrease?-24:24));
+      }
+    });
+    // Keep accessibility attribute writes out of the WebKit layout pass.
+    let pending = 0;
+    const observer = new ResizeObserver(() => {
+      if (!pending) pending = requestAnimationFrame(() => {
+        pending = 0;
+        updateSeparator();
+      });
+    });
+    observer.observe(panel);observer.observe(editor);
+    updateSeparator();
+  }
+
+  // Apply editing preferences on focus, including fields added by dialogs.
+  document.addEventListener('focusin', ({ target }) => {
+    if (!target.matches('input, textarea')) return;
+    target.setAttribute('autocapitalize', 'off');
+    target.setAttribute('autocorrect', 'off');
+    target.spellcheck = false;
   });
-  mounting.observe(document.body,{childList:true,subtree:true});
-  attach();
+
+  let lastActivity = 0;
+  function touchVault() {
+    const now = Date.now();
+    if (now - lastActivity <= 30000) return;
+    lastActivity = now;
+    window.__TAURI__?.core.invoke('touch_vault');
+  }
+  document.addEventListener('keydown', touchVault);
+  document.addEventListener('pointerdown', touchVault);
 
   // Only travel between adjacent selections. An item across the list should
   // appear in place instead of flashing a highlight over unrelated requests.
@@ -102,18 +109,35 @@
     const owner = e.target.closest('.history-popover button')?.closest('details');
     if (owner) owner.open = false;
   });
+  // Reuse button actions so shortcuts respect disabled controls and cannot cancel a send.
+  const shortcuts = {
+    n: '#new-request',
+    k: '#quick-actions',
+    s: '#save-request',
+    enter: '#send-request',
+    f: '#find-response',
+    '\\': '.window-tools .sidebar-toggle, .rail-drag:not([hidden]) .sidebar-toggle',
+  };
   document.addEventListener('keydown', e => {
-    if (e.key === 'Escape' && !document.querySelector('.modal-bg')) dismiss(null,true);
-    if ((e.metaKey || e.ctrlKey) && !document.querySelector('.modal-bg')) {
-      if (e.key === '\\') { e.preventDefault(); document.querySelector('.window-tools .sidebar-toggle, .requests:not([hidden]) .sidebar-toggle')?.click(); }
-      if (e.key.toLowerCase() === 'f') {
-        if (document.querySelector('.request-workspace[hidden]')) return;
-        const find = document.getElementById('find-response');
-        if (!find) return;
-        e.preventDefault();
-        const input = document.querySelector('.json-search-input');
-        if (input) { input.focus(); input.select(); } else find.click();
+    if (e.key === 'Escape' && !document.querySelector('.modal-bg')) dismiss(null, true);
+    if (e.metaKey || e.ctrlKey) {
+      const key = e.key.toLowerCase();
+      const selector = key === 'n' && document.querySelector('#workspace-notes:not([hidden]) .new-note')
+        ? '#workspace-notes .new-note' : shortcuts[key];
+      if (!selector || document.querySelector('.modal-bg')) return;
+      if (key === 'k' && e.target.closest('#workspace-notes')) return;
+      if (['s', 'enter', 'f'].includes(key) && document.querySelector('.request-workspace[hidden]')) return;
+      const button = document.querySelector(selector);
+      if (!button && key !== 'enter') return;
+      e.preventDefault();
+      const search = key === 'f' && document.querySelector('.json-search-input');
+      if (search) {
+        search.focus();
+        search.select();
+      } else {
+        button?.click();
       }
+      return;
     }
     const owner = e.target.closest(popovers);
     if (!owner || !['ArrowDown','ArrowUp'].includes(e.key)) return;

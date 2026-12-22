@@ -2,13 +2,15 @@ use crate::{
     api,
     icons::{Icon, Symbol},
 };
+mod library;
 mod onboarding;
 
-use self::onboarding::Onboarding;
+use self::{library::NoteLibrary, onboarding::Onboarding};
 use dioxus::prelude::*;
 
 static THEME: Asset = asset!("/assets/shared/theme.css");
 static CSS: Asset = asset!("/assets/notes/notes.css");
+static APP_ICON: Asset = asset!("/backend/icons/128x128.png");
 
 enum NoteAction {
     Select(String),
@@ -18,7 +20,7 @@ enum NoteAction {
     DismissUndo,
 }
 
-#[derive(Clone, serde::Deserialize)]
+#[derive(Clone, PartialEq, serde::Deserialize)]
 struct ActionLine {
     id: String,
     text: String,
@@ -29,13 +31,16 @@ struct ActionLine {
 #[derive(Clone, serde::Deserialize)]
 struct NoteOutline {
     note_id: String,
+    title: String,
+    plain: String,
+    details: crate::types::NoteDetails,
     lines: Vec<ActionLine>,
 }
 
 async fn inspect_notes(notes: &[crate::types::SavedNote]) -> Result<Vec<NoteOutline>, String> {
     let mut script = document::eval(concat!(
         include_str!("../../assets/notes/note-content.js"),
-        "\nconst notes = await dioxus.recv(); dioxus.send(notes.map(note => ({note_id: note.id, lines: noteContent.outline(note.html)})));"
+        "\nconst notes = await dioxus.recv(); dioxus.send(notes.map(note => ({note_id: note.id, title: note.title, details: note.details, ...noteContent.inspect(note.html)})));"
     ));
     script.send(notes).map_err(|error| error.to_string())?;
     script.recv().await.map_err(|error| error.to_string())
@@ -58,11 +63,13 @@ pub(super) fn Notebook(
     let mut activity_open = use_signal(|| false);
     let mut vault_status = use_signal(|| None::<(bool, bool)>);
     let mut unlocking = use_signal(|| false);
+    let mut organizing = use_signal(|| false);
+    let mut saving_details = use_signal(|| false);
     let mut outlines = use_signal(Vec::<NoteOutline>::new);
     let mut reveal_line = use_signal(|| None::<String>);
     let mut now = use_signal(|| js_sys::Date::now() as u64);
     let mut window_error = use_signal(|| None::<String>);
-    let mut notes = use_signal(Vec::<crate::types::SavedNote>::new);
+    let mut browsing = use_signal(|| false);
     let mut deleted_title = use_signal(|| None::<String>);
     let mut active_id = use_signal(String::new);
     let mut preferences = use_signal(crate::types::NotesPreferences::default);
@@ -70,7 +77,25 @@ pub(super) fn Notebook(
     let mut preferences_busy = use_signal(|| false);
     let mut settings = use_signal(|| false);
     let mut expanded = use_signal(|| false);
-    let mut plain_text = use_signal(String::new);
+    let active_title = use_memo(move || {
+        let id = active_id.read();
+        outlines
+            .read()
+            .iter()
+            .find(|n| n.note_id == *id)
+            .map(|n| n.title.clone())
+            .unwrap_or_else(|| "Untitled".into())
+    });
+    let active_details = use_memo(move || {
+        let id = active_id.read();
+        outlines
+            .read()
+            .iter()
+            .find(|n| n.note_id == *id)
+            .map(|n| n.details.clone())
+            .unwrap_or_default()
+    });
+    let mut words = use_signal(|| 0usize);
     let mut text = use_signal(String::new);
     let mut saved = use_signal(String::new);
     let mut status = use_signal(|| "Loading…".to_string());
@@ -90,15 +115,28 @@ pub(super) fn Notebook(
             }
             match inspect_notes(&book.notes).await {
                 Ok(index) => outlines.set(index),
-                Err(error) => window_error.set(Some(format!("Couldn't read reminders: {error}"))),
+                Err(error) => {
+                    window_error.set(Some(format!("Couldn't read reminders: {error}")));
+                    outlines.set(
+                        book.notes
+                            .iter()
+                            .map(|n| NoteOutline {
+                                note_id: n.id.clone(),
+                                title: n.title.clone(),
+                                details: n.details.clone(),
+                                plain: String::new(),
+                                lines: vec![],
+                            })
+                            .collect(),
+                    );
+                }
             }
             if let Some(note) = book.notes.iter().find(|n| n.id == book.active_id) {
                 active_id.set(note.id.clone());
                 text.set(note.html.clone());
                 saved.set(note.html.clone());
-                plain_text.set(String::new());
+                words.set(0);
                 deleted_title.set(book.deleted_note.map(|deleted| deleted.note.title));
-                notes.set(book.notes);
                 ready.set(true);
                 status.set("Saved".into());
             } else {
@@ -117,14 +155,10 @@ pub(super) fn Notebook(
         busy.set(true);
         ready.set(false);
         settings.set(false);
+        organizing.set(false);
         let id = active_id();
         let html = text();
-        let title = notes
-            .peek()
-            .iter()
-            .find(|note| note.id == id)
-            .map(|note| note.title.clone())
-            .unwrap_or_else(|| note_title(&plain_text()));
+        let title = active_title();
         let dirty = html != saved();
         let failure = match &action {
             NoteAction::Select(_) | NoteAction::Create => "Couldn't switch notes",
@@ -168,14 +202,14 @@ pub(super) fn Notebook(
         }
         leaving.set(true);
         spawn(async move {
-            while *busy.peek() {
+            while *busy.peek() || *saving_details.peek() {
                 gloo_timers::future::TimeoutFuture::new(25).await;
             }
             busy.set(true);
             let result = async {
                 while ready() && text() != saved() {
                     let value = text();
-                    api::save_note(&active_id(), &value, &note_title(&plain_text()))
+                    api::save_note(&active_id(), &value, &active_title())
                         .await
                         .map_err(|e| format!("Couldn't save note: {e}"))?;
                     saved.set(value);
@@ -185,6 +219,7 @@ pub(super) fn Notebook(
                     return api::close_workspace().await;
                 }
                 api::resize_notes(false).await?;
+                browsing.set(false);
                 expanded.set(false);
                 activity_open.set(false);
                 settings.set(false);
@@ -243,7 +278,7 @@ pub(super) fn Notebook(
             let result = async {
                 while text() != saved() {
                     let value = text();
-                    api::save_note(&active_id(), &value, &note_title(&plain_text()))
+                    api::save_note(&active_id(), &value, &active_title())
                         .await
                         .map_err(|e| format!("Couldn't save note: {e}"))?;
                     saved.set(value);
@@ -382,7 +417,7 @@ pub(super) fn Notebook(
             }
             busy.set(true);
             status.set("Saving…".into());
-            let title = note_title(&plain_text());
+            let title = active_title();
             match api::save_note(&id, &value, &title).await {
                 Ok(()) => {
                     saved.set(value);
@@ -394,19 +429,44 @@ pub(super) fn Notebook(
         });
     });
 
-    let mut due: Vec<_> = outlines()
-        .into_iter()
-        .flat_map(|note| {
-            note.lines
-                .into_iter()
-                .filter(|line| !line.done && line.remind_at.is_some_and(|time| time <= now()))
-                .map(move |line| (note.note_id.clone(), line))
-        })
-        .collect();
-    due.sort_by_key(|(_, line)| line.remind_at);
-    let due_count = due.len();
-    let first_due = due.first().cloned();
+    // A clock tick should only rerender the notebook when the displayed reminders change.
+    let due = use_memo(move || {
+        let notes = outlines.read();
+        let mut current_time = None;
+        let mut count = 0;
+        let mut earliest = None;
+        for note in notes.iter() {
+            for line in &note.lines {
+                if let Some(time) = line.remind_at
+                    && !line.done
+                    && time <= *current_time.get_or_insert_with(&*now)
+                {
+                    count += 1;
+                    if earliest.is_none_or(|(_, _, first_time)| time < first_time) {
+                        earliest = Some((&note.note_id, line, time));
+                    }
+                }
+            }
+        }
+        (
+            count,
+            earliest.map(|(id, line, _)| (id.clone(), line.clone())),
+        )
+    });
+    let (due_count, first_due) = due();
     let footer_due = first_due.clone();
+
+    let close_library = use_callback(move |()| {
+        browsing.set(false);
+        document::eval(
+            "requestAnimationFrame(() => document.getElementById('note-editor')?.focus())",
+        );
+    });
+    let library_action = use_callback(move |action: NoteAction| {
+        close_library.call(());
+        reveal_line.set(None);
+        change_note.call(action);
+    });
 
     rsx! {
         if floating {
@@ -435,10 +495,16 @@ pub(super) fn Notebook(
                             }
                         });
                     },
-                    span { class: "note-icon", aria_hidden: "true" }
+                    img { src: APP_ICON, alt: "" }
                 }
             }
         } else {
+            if !floating {
+                NoteLibrary {
+                    notes: outlines, active_id, disabled: !ready() || busy() || onboarding_open() || organizing(), compact: false,
+                    on_action: library_action, on_close: close_library,
+                }
+            }
             section { class: "pad",
                 if floating && activity_open() {
                     header { class: "pad-header", "data-tauri-drag-region": "",
@@ -481,53 +547,41 @@ pub(super) fn Notebook(
                         on_collapse: move |_| leave_note.call(false),
                     }
                 } else {
-                    header { class: "pad-header", "data-tauri-drag-region": "",
-                        div { class: "note-switcher",
-                            select {
-                                aria_label: "Select note",
-                                title: "Switch notes",
-                                value: "{active_id}",
-                                disabled: !ready() || busy(),
-                                onchange: move |e| {
-                                    reveal_line.set(None);
-                                    change_note.call(NoteAction::Select(e.value()));
-                                },
-                                for note in notes().iter() {
-                                    option { key: "{note.id}", value: "{note.id}", "{note.title}" }
-                                }
+                    if floating && browsing() {
+                        dialog {
+                            id: "note-picker",
+                            aria_label: "Switch notes",
+                            onmounted: move |_| { document::eval("document.getElementById('note-picker')?.showModal()"); },
+                            oncancel: move |_| close_library.call(()),
+                            NoteLibrary {
+                                notes: outlines, active_id, disabled: !ready() || busy(), compact: true,
+                                on_action: library_action, on_close: close_library,
                             }
                         }
-                        button {
-                            class: "new-note",
-                            title: "New note",
-                            aria_label: "New note",
-                            disabled: !ready() || busy(),
-                            onclick: move |_| {
-                                reveal_line.set(None);
-                                change_note.call(NoteAction::Create);
-                            },
-                            "+"
-                        }
+                    }
+                    header { class: "pad-header", "data-tauri-drag-region": "",
                         if floating {
+                            button {
+                                id: "browse-notes", class: "note-switcher",
+                                aria_label: "Switch notes", title: "Switch notes (⌘F)", aria_haspopup: "dialog",
+                                disabled: !ready() || busy(),
+                                onclick: move |_| browsing.set(true),
+                                span { "{active_title}" }
+                                Icon { symbol: Symbol::Down }
+                            }
+                            button {
+                                class: "new-note", title: "New note", aria_label: "New note",
+                                disabled: !ready() || busy(),
+                                onclick: move |_| library_action.call(NoteAction::Create),
+                                Icon { symbol: Symbol::Plus }
+                            }
                             button {
                                 class: "open-apis",
                                 title: "Open APIs",
                                 aria_label: "Open APIs",
                                 disabled: busy(),
                                 onclick: move |_| leave_note.call(true),
-                                svg {
-                                    width: "15",
-                                    height: "15",
-                                    view_box: "0 0 24 24",
-                                    fill: "none",
-                                    stroke: "currentColor",
-                                    stroke_width: "1.6",
-                                    stroke_linecap: "round",
-                                    stroke_linejoin: "round",
-                                    "aria-hidden": "true",
-                                    path { d: "m8 7-5 5 5 5m8-10 5 5-5 5m-3-14-2 18" }
-                                }
-                                span { "APIs" }
+                                "APIs"
                             }
                             button {
                                 class: "activity-toggle",
@@ -541,12 +595,22 @@ pub(super) fn Notebook(
                             }
                         }
                         button {
+                            class: "organize-button", title: "Organize note", aria_label: "Organize note",
+                            disabled: !ready() || busy(),
+                            onclick: move |_| { settings.set(false); organizing.set(true); },
+                            Icon { symbol: if active_details.read().pinned { Symbol::Pin } else { Symbol::Folder } }
+                            if !floating {
+                                if active_details.read().folder.is_empty() { "Organize" }
+                                else { span { "{active_details.read().folder}" } }
+                            }
+                        }
+                        button {
                             class: "settings-button",
                             title: "Note options",
                             aria_label: "Note options",
                             aria_expanded: "{settings}",
                             onclick: move |_| settings.set(!settings()),
-                            "···"
+                            Icon { symbol: Symbol::More }
                         }
                         if floating {
                             button {
@@ -568,6 +632,29 @@ pub(super) fn Notebook(
                                 onclick: move |_| window_error.set(None),
                                 "×"
                             }
+                        }
+                    }
+                    if organizing() && visible {
+                        library::Organize {
+                            details: active_details(), notes: outlines, saving: saving_details(),
+                            on_close: move |_| organizing.set(false),
+                            on_save: move |details: crate::types::NoteDetails| {
+                                if *saving_details.peek() { return; }
+                                saving_details.set(true);
+                                let id = active_id();
+                                spawn(async move {
+                                    match api::save_note_details(&id, &details).await {
+                                        Ok(()) => {
+                                            if let Some(note) = outlines.write().iter_mut().find(|n| n.note_id == id) {
+                                                note.details = details;
+                                            }
+                                        }
+                                        Err(error) => window_error.set(Some(format!("Couldn't organize note: {error}"))),
+                                    }
+                                    saving_details.set(false);
+                                    organizing.set(false);
+                                });
+                            },
                         }
                     }
                     if settings() && visible {
@@ -603,6 +690,15 @@ pub(super) fn Notebook(
                                     option { value: "15", "Medium" }
                                     option { value: "17", "Large" }
                                     option { value: "19", "Extra large" }
+                                }
+                            }
+                            label {
+                                "Hide completed tasks"
+                                input {
+                                    r#type: "checkbox",
+                                    checked: preferences().hide_completed,
+                                    disabled: !preferences_ready() || preferences_busy(),
+                                    onchange: move |e| preferences.write().hide_completed = e.checked(),
                                 }
                             }
                             if floating {
@@ -665,40 +761,17 @@ pub(super) fn Notebook(
                                 initial: text(),
                                 size: preferences().text_size,
                                 hide_completed: preferences().hide_completed,
-                                preferences_busy: !preferences_ready() || preferences_busy(),
-                                on_toggle_completed: move |_| {
-                                    preferences_busy.set(true);
-                                    let previous = preferences().hide_completed;
-                                    preferences.write().hide_completed = !previous;
-                                    spawn(async move {
-                                        if let Err(e) = api::save_notes_preferences(&preferences()).await {
-                                            preferences.write().hide_completed = previous;
-                                            window_error.set(Some(format!("Couldn't save preferences: {e}")));
-                                        }
-                                        preferences_busy.set(false);
-                                    });
-                                },
                                 reveal: reveal_line(),
                                 on_error: move |message| window_error.set(Some(message)),
                                 on_change: move |(id, change): (String, EditorChange)| {
                                     if !*ready.peek() || id != *active_id.peek() {
                                         return;
                                     }
-                                    let title = note_title(&change.plain);
-                                    plain_text.set(change.plain);
-                                    if let Some(note) = notes.write().iter_mut().find(|n| n.id == id) {
-                                        note.title = title;
-                                        note.html = change.html.clone();
-                                    }
-                                    let mut index = outlines.write();
-                                    if let Some(note) = index.iter_mut().find(|note| note.note_id == id) {
+                                    words.set(change.plain.split_whitespace().count());
+                                    if let Some(note) = outlines.write().iter_mut().find(|n| n.note_id == id) {
+                                        note.title = note_title(&change.plain);
+                                        note.plain = change.plain;
                                         note.lines = change.lines;
-                                    } else {
-                                        index
-                                            .push(NoteOutline {
-                                                note_id: id,
-                                                lines: change.lines,
-                                            });
                                     }
                                     if text() != change.html {
                                         text.set(change.html);
@@ -753,7 +826,9 @@ pub(super) fn Notebook(
                                 "{due_count} due"
                             }
                         } else {
-                            span { class: "word-count", "{plain_text().split_whitespace().count()} words" }
+                            span { class: "word-count",
+                                if words() == 1 { "1 word" } else { "{words} words" }
+                            }
                         }
                     }
                 }
@@ -782,8 +857,6 @@ fn NoteEditor(
     initial: String,
     size: u8,
     hide_completed: bool,
-    preferences_busy: bool,
-    on_toggle_completed: EventHandler<()>,
     reveal: Option<String>,
     on_change: EventHandler<(String, EditorChange)>,
     on_error: EventHandler<String>,
@@ -814,6 +887,10 @@ fn NoteEditor(
                     u { "U" }
                 }
                 button {
+                    "data-command": "strikeThrough", title: "Strikethrough", aria_label: "Strikethrough",
+                    s { "S" }
+                }
+                button {
                     "data-action": "link",
                     title: "Add or edit a link (⌘K)",
                     aria_label: "Add or edit a link",
@@ -827,6 +904,16 @@ fn NoteEditor(
                     title: "Heading",
                     aria_label: "Heading",
                     strong { "H" }
+                }
+                button {
+                    "data-command": "formatBlock", "data-value": "pre",
+                    title: "Code block", aria_label: "Code block",
+                    Icon { symbol: Symbol::Braces }
+                }
+                button {
+                    "data-command": "formatBlock", "data-value": "blockquote",
+                    title: "Quote", aria_label: "Quote",
+                    Icon { symbol: Symbol::Quote }
                 }
                 button {
                     "data-command": "insertUnorderedList",
@@ -853,15 +940,6 @@ fn NoteEditor(
                     title: "Create a sequence of tasks",
                     aria_label: "Create a task stack",
                     Icon { symbol: Symbol::TaskStack }
-                }
-                button {
-                    "data-action": "collapse-done",
-                    title: if hide_completed { "Show completed tasks" } else { "Hide completed tasks" },
-                    aria_label: if hide_completed { "Show completed tasks" } else { "Hide completed tasks" },
-                    aria_pressed: "{hide_completed}",
-                    disabled: preferences_busy,
-                    onclick: move |_| on_toggle_completed.call(()),
-                    Icon { symbol: Symbol::Check }
                 }
                 button {
                     "data-action": "remind",

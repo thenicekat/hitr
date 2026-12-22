@@ -8,6 +8,8 @@ pub enum Symbol {
     Search,
     Plus,
     Notes,
+    Pin,
+    Quote,
     Folder,
     Agent,
     Plugins,
@@ -48,6 +50,8 @@ pub fn Icon(symbol: Symbol) -> Element {
         Down => "m6 9 6 6 6-6",
         Search => "M17 10.5a6.5 6.5 0 1 1-13 0 6.5 6.5 0 1 1 13 0ZM15.5 15.5 21 21",
         Plus => "M5 12h14M12 5v14",
+        Pin => "m14 3 7 7-2 2-2-1-4 5v3l-8-8h3l5-4-1-2ZM9 15l-6 6",
+        Quote => "M4 6h6v6l-4 6H4l3-6H4ZM14 6h6v6l-4 6h-2l3-6h-3Z",
         Notes => "M6 2h12q2 0 2 2v16q0 2-2 2H6q-2 0-2-2V4q0-2 2-2ZM8 9h8M8 14h8",
         Folder => "M3 7V6q0-2 2-2h5l3 3h6q2 0 2 2v9q0 2-2 2H5q-2 0-2-2ZM3 9h18",
         Plugins => {

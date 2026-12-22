@@ -1,38 +1,10 @@
-use serde::{Deserialize, Serialize};
+#[path = "../../shared/notes.rs"]
+mod notes;
+use notes::{DeletedNote, NoteDetails, NotesBook, SavedNote};
+use serde::Deserialize;
 use std::{path::Path, sync::Mutex};
 
 static LOCK: Mutex<()> = Mutex::new(());
-
-#[derive(Clone, Serialize, Deserialize)]
-pub struct SavedNote {
-    pub id: String,
-    pub title: String,
-    pub html: String,
-}
-#[derive(Serialize, Deserialize)]
-pub struct DeletedNote {
-    pub note: SavedNote,
-    pub index: usize,
-    pub replacement_id: Option<String>,
-}
-#[derive(Serialize, Deserialize)]
-pub struct NotesBook {
-    pub active_id: String,
-    pub notes: Vec<SavedNote>,
-    #[serde(default = "already_onboarded")]
-    pub onboarding_complete: bool,
-    #[serde(default)]
-    pub focus_imported: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub deleted_note: Option<DeletedNote>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub warning: Option<String>,
-}
-
-// Books saved before onboarding belong to returning users.
-fn already_onboarded() -> bool {
-    true
-}
 
 fn has_existing_data(path: &Path) -> Result<bool, String> {
     for name in [
@@ -66,6 +38,7 @@ fn read(path: &Path) -> Result<NotesBook, String> {
                 deleted_note: None,
                 warning: None,
                 notes: vec![SavedNote {
+                    details: NoteDetails::default(),
                     id: "1".into(),
                     title: "Scratchpad".into(),
                     html,
@@ -166,6 +139,7 @@ fn import_focus_tasks(path: &Path, book: &mut NotesBook) -> Result<(), String> {
         ));
     }
     book.notes.push(SavedNote {
+        details: NoteDetails::default(),
         id: "focus-import".into(),
         title: "Things to do".into(),
         html,
@@ -195,6 +169,23 @@ fn update(book: &mut NotesBook, id: &str, html: String, title: String) -> Result
     };
     Ok(())
 }
+#[tauri::command]
+pub fn save_note_details(id: String, details: NoteDetails) -> Result<(), String> {
+    let _lock = LOCK.lock().map_err(|e| e.to_string())?;
+    save_details_at(&path()?, &id, details)
+}
+
+fn save_details_at(path: &Path, id: &str, details: NoteDetails) -> Result<(), String> {
+    let mut book = read(path)?;
+    let note = book
+        .notes
+        .iter_mut()
+        .find(|n| n.id == id)
+        .ok_or("Note not found")?;
+    note.details = details;
+    write(path, &book)
+}
+
 #[tauri::command]
 pub fn select_note(id: String) -> Result<NotesBook, String> {
     let _lock = LOCK.lock().map_err(|e| e.to_string())?;
@@ -226,6 +217,7 @@ fn blank_note(book: &NotesBook) -> Result<SavedNote, String> {
         .ok_or("Could not allocate a note ID")?
         .to_string();
     Ok(SavedNote {
+        details: NoteDetails::default(),
         id,
         title: "Untitled".into(),
         html: String::new(),
@@ -297,6 +289,7 @@ fn restore_deleted_note_at(path: &Path) -> Result<NotesBook, String> {
         Some(&note.id) != deleted.replacement_id.as_ref()
             || !note.html.is_empty()
             || note.title != "Untitled"
+            || note.details != NoteDetails::default()
     });
     book.active_id = deleted.note.id.clone();
     book.notes
@@ -329,12 +322,37 @@ mod tests {
         book.notes = ids
             .iter()
             .map(|id| SavedNote {
+                details: NoteDetails::default(),
                 id: (*id).into(),
                 title: format!("Note {id}"),
                 html: format!("<p>Note {id}</p>"),
             })
             .collect();
         write(path, &book).unwrap();
+    }
+
+    #[test]
+    fn old_notes_gain_details_without_changing_content_or_losing_them_on_undo() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("notes.json");
+        std::fs::write(
+            &path,
+            r#"{"active_id":"1","notes":[{"id":"1","title":"Work","html":"draft"}]}"#,
+        )
+        .unwrap();
+        assert!(!read(&path).unwrap().notes[0].details.pinned);
+        let details = NoteDetails {
+            pinned: true,
+            folder: "Projects".into(),
+        };
+        save_details_at(&path, "1", details).unwrap();
+        assert_eq!(read(&path).unwrap().notes[0].html, "draft");
+        delete_note_at(&path, "1", "edited".into(), "Work".into()).unwrap();
+        let restored = restore_deleted_note_at(&path).unwrap();
+        let note = &restored.notes[0];
+        assert!(note.details.pinned);
+        assert_eq!(note.details.folder, "Projects");
+        assert_eq!(note.html, "edited");
     }
 
     #[test]
@@ -468,6 +486,7 @@ mod tests {
         let mut deleted = delete_note_at(&path, "2", "Second".into(), "Second".into()).unwrap();
         assert_eq!(deleted.active_id, "1");
         deleted.notes.push(SavedNote {
+            details: NoteDetails::default(),
             id: "2".into(),
             title: "Conflicting".into(),
             html: "Keep this".into(),
@@ -585,6 +604,7 @@ mod tests {
         let mut book = read(&path).unwrap();
         assert_eq!(book.notes[0].html, "<b>Existing</b>");
         book.notes.push(SavedNote {
+            details: NoteDetails::default(),
             id: "2".into(),
             title: "Untitled".into(),
             html: String::new(),

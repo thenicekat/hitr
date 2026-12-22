@@ -23,8 +23,6 @@ use environments::{EditEnvModal, EnvironmentManager, NewEnvModal};
 use imports::{ImportCurlModal, ImportOpenApiModal};
 use request_editor::RequestEditor;
 use response::Response;
-use wasm_bindgen::JsCast;
-use wasm_bindgen::prelude::*;
 
 fn body_size(bytes: usize) -> String {
     match bytes {
@@ -61,97 +59,6 @@ fn copy_redacted_curl(
             Err(message) => on_error.call(message),
         }
     });
-}
-
-fn install_shortcuts(fire: Callback<()>) {
-    let Some(win) = web_sys::window() else { return };
-    let Some(doc) = win.document() else { return };
-    let shortcut_document = doc.clone();
-    let cb = Closure::<dyn FnMut(web_sys::KeyboardEvent)>::new(move |e: web_sys::KeyboardEvent| {
-        let mod_key = e.meta_key() || e.ctrl_key();
-        if shortcut_document
-            .query_selector(".modal-bg, .request-workspace[hidden]")
-            .ok()
-            .flatten()
-            .is_some()
-        {
-            return;
-        }
-        if !mod_key {
-            return;
-        }
-        match e.key().as_str() {
-            "Enter" => {
-                e.prevent_default();
-                fire.call(());
-            }
-            "s" | "S" => {
-                e.prevent_default(); /* autosave already ran */
-            }
-            _ => {}
-        }
-    });
-    let _ = doc.add_event_listener_with_callback("keydown", cb.as_ref().unchecked_ref());
-    cb.forget();
-}
-
-/// Stamp `autocapitalize=off / autocorrect=off / spellcheck=false` on every
-/// `<input>` and `<textarea>` in the document, plus any inserted afterwards
-/// via a MutationObserver. Runs once on App mount.
-///
-/// Cheaper than adding attrs to every `input {}` in the RSX and impossible
-/// to forget for future inputs.
-fn install_input_attrs() {
-    let Some(win) = web_sys::window() else { return };
-    let Some(doc) = win.document() else { return };
-
-    let apply = |root: &web_sys::Node| {
-        if let Ok(el) = root.clone().dyn_into::<web_sys::Element>() {
-            for tag in ["input", "textarea"] {
-                if let Ok(list) = el.query_selector_all(tag) {
-                    for i in 0..list.length() {
-                        if let Some(node) = list.item(i)
-                            && let Ok(e) = node.dyn_into::<web_sys::Element>()
-                        {
-                            let _ = e.set_attribute("autocapitalize", "off");
-                            let _ = e.set_attribute("autocorrect", "off");
-                            let _ = e.set_attribute("spellcheck", "false");
-                        }
-                    }
-                }
-            }
-        }
-    };
-
-    // patch existing
-    if let Some(body) = doc.body() {
-        apply(body.as_ref());
-    }
-
-    // patch on insert
-    let cb = Closure::<dyn FnMut(js_sys::Array)>::new(move |records: js_sys::Array| {
-        for i in 0..records.length() {
-            let rec = records.get(i);
-            if let Ok(mr) = rec.dyn_into::<web_sys::MutationRecord>() {
-                let added = mr.added_nodes();
-                for j in 0..added.length() {
-                    if let Some(n) = added.item(j) {
-                        apply(&n);
-                    }
-                }
-            }
-        }
-    });
-
-    if let Ok(observer) = web_sys::MutationObserver::new(cb.as_ref().unchecked_ref()) {
-        let init = web_sys::MutationObserverInit::new();
-        init.set_child_list(true);
-        init.set_subtree(true);
-        if let Some(body) = doc.body() {
-            let _ = observer.observe_with_options(body.as_ref(), &init);
-        }
-    }
-    cb.forget();
 }
 
 const REQUEST_BATCH_SIZE: usize = 300;
@@ -588,28 +495,7 @@ pub fn App() -> Element {
 
     use_hook(move || {
         document::eval(include_str!("../../assets/shared/dialogs.js"));
-        document::eval(include_str!("../../assets/workspace/workspace.js"));
-        install_input_attrs();
-        install_shortcuts(fire);
         load_all.call(());
-        document::eval(
-            r#"
-            document.addEventListener('keydown', event => {
-                if (document.querySelector('.modal-bg')) return;
-                const action = {n:'new-request', k:'quick-actions', s:'save-request'}[event.key.toLowerCase()];
-                if (action === 'quick-actions' && event.target.closest?.('#workspace-notes')) return;
-                if (action === 'save-request' && document.querySelector('.request-workspace[hidden]')) return;
-                if ((event.metaKey || event.ctrlKey) && action) {
-                    event.preventDefault();
-                    document.getElementById(action)?.click();
-                }
-            });
-            let lastActivity=0;
-            const touch=()=>{if(Date.now()-lastActivity>30000){lastActivity=Date.now();window.__TAURI__.core.invoke('touch_vault');}};
-            document.addEventListener('keydown',touch);document.addEventListener('pointerdown',touch);
-            window.__TAURI__.event.listen('vault-locked',()=>window.dispatchEvent(new Event('hitr-vault-locked')));
-        "#,
-        );
         spawn(async move {
             let mut events = document::eval(include_str!("../../assets/shared/theme.js"));
             while let Ok(prefs) = events.recv::<NotesPreferences>().await {
@@ -618,19 +504,16 @@ pub fn App() -> Element {
         });
         spawn(async move {
             let mut events = document::eval(
-                "window.addEventListener('hitr-vault-locked',()=>dioxus.send(true));await new Promise(()=>{});",
+                r#"
+                const { listen } = window.__TAURI__.event;
+                await listen('vault-locked', () => dioxus.send(true));
+                await listen('vault-unlocked', () => dioxus.send(false));
+                await new Promise(() => {});
+            "#,
             );
-            while events.recv::<bool>().await.is_ok() {
-                vault_locked.set(true);
-            }
-        });
-        spawn(async move {
-            let mut events = document::eval(
-                "await window.__TAURI__.event.listen('vault-unlocked',()=>dioxus.send(true));await new Promise(()=>{});",
-            );
-            while events.recv::<bool>().await.is_ok() {
-                vault_locked.set(false);
-                if let Ok(status) = api::vault_status().await {
+            while let Ok(locked) = events.recv::<bool>().await {
+                vault_locked.set(locked);
+                if !locked && let Ok(status) = api::vault_status().await {
                     vault_exists.set(status.exists);
                 }
             }
@@ -699,7 +582,11 @@ pub fn App() -> Element {
         link { rel: "stylesheet", href: CSS }
         link { rel: "stylesheet", href: WORKSPACE_CSS }
         link { rel: "stylesheet", href: crate::activity::CSS }
-        div { class: "app consumer-app",
+        div {
+            class: "app consumer-app",
+            onmounted: move |_| {
+                document::eval(include_str!("../../assets/workspace/workspace.js"));
+            },
             div { class: "reflection", aria_hidden: "true" }
             div { class: "alerts",
                 if let Some(message) = error() {
@@ -745,20 +632,20 @@ pub fn App() -> Element {
                     }
                 }
             }
-            div { class: "main", "data-compact": sidebar_hidden() || notes_visible,
+            div { class: "main", "data-compact": sidebar_hidden(),
+                div { class: "rail-drag", hidden: sidebar_hidden(), "data-tauri-drag-region": "",
+                    button {
+                        class: "btn icon sidebar-toggle",
+                        aria_label: "Hide sidebar",
+                        title: "Hide sidebar (⌘\\)",
+                        onclick: move |_| sidebar_hidden.set(true),
+                        Icon { symbol: Symbol::Rail }
+                    }
+                }
                 aside {
-                    class: "pane requests",
+                    class: "pane sidebar requests",
                     hidden: sidebar_hidden() || notes_visible,
                     aria_label: "Saved requests",
-                    div { class: "rail-drag", "data-tauri-drag-region": "",
-                        button {
-                            class: "btn icon sidebar-toggle",
-                            aria_label: "Hide sidebar",
-                            title: "Hide sidebar (⌘\\)",
-                            onclick: move |_| sidebar_hidden.set(true),
-                            Icon { symbol: Symbol::Rail }
-                        }
-                    }
                     div { class: "collection-selector",
                         button {
                             class: "collection-name",
@@ -914,7 +801,7 @@ pub fn App() -> Element {
                 }
                 div { class: "desk",
                     header { class: "window-tools", "data-tauri-drag-region": "",
-                        if sidebar_hidden() && !notes_visible {
+                        if sidebar_hidden() {
                             button {
                                 class: "btn icon sidebar-toggle",
                                 aria_label: "Show sidebar",

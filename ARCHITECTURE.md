@@ -31,8 +31,10 @@ stable `data-task-id` attributes on actionable blocks and optional
 `data-done` / `data-remind-at` attributes. There is no separate task database:
 editing or deleting the line also edits or deletes its reminder.
 
-`assets/notes/note-content.js` sanitizes the HTML and derives an outline of action
-lines. The editor and the notebook-wide reminder index use that same parser.
+`frontend/notes/library.rs` renders the workspace sidebar and the floating note picker.
+Both use the plain text and task lines derived by `assets/notes/note-content.js`
+from sanitized HTML. Folder names and pin state live alongside each note in
+`shared/notes.rs`. Older books default to unpinned notes with no folder.
 `assets/notes/note-editor.js` adds transient checkbox/reminder controls, which the
 sanitizer excludes from saved HTML. It disposes document listeners and timers
 when the editor unmounts.
@@ -97,6 +99,7 @@ hitr/
 │   └── types.rs              # shared types and frontend views of backend state
 ├── shared/                   # Rust types compiled by both crates
 │   ├── model.rs              # collections, request schemas, responses, and imports
+│   ├── notes.rs              # notebook, organization and undo records
 │   ├── plugins.rs            # plugin catalog and settings
 │   └── preferences.rs        # notebook preferences
 ├── assets/
@@ -129,8 +132,8 @@ hitr/
    - starts the notes window at icon size and keeps the API window hidden → serves `dist/` (built by `dx serve` in dev, `dx bundle` in release)
 2. Each WebView loads the WASM bundle. `?notes=1` mounts `Notes`; the API window mounts `App`.
 3. `App::use_hook` fires once, including while its window is hidden:
-   - `install_input_attrs()` — installs a `MutationObserver` that stamps `autocapitalize=off` on every input as it mounts
-   - `load_all()` loads the collection, restores the selected request/environment and safe draft from local preferences, and checks credential status
+   - `load_all()` loads the collection, restores the selected request/environment and safe draft from local preferences, and checks credential status.
+   - On mount, `assets/workspace/workspace.js` attaches the divider, keyboard shortcuts and input focus handling to the rendered workspace.
 4. Opening APIs from the floating note saves pending edits, collapses and hides the floating window, and shows the main window. Closing the main window brings back the floating icon and refreshes its notebook.
 5. The main window keeps the request editor and notebook mounted across tab switches. Agent settings, activity, environment variables, and MCP grants share **Agent Access & Environments**. Public API interaction is available while the vault is locked.
 

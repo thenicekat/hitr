@@ -419,6 +419,7 @@ pub(super) fn RequestEditor(
                     }
                 } else {
                     button {
+                        id: "send-request",
                         class: "btn primary send-button",
                         title: "Send request (⌘Enter)",
                         disabled: draft.read().http.url.trim().is_empty(),

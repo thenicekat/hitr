@@ -14,7 +14,7 @@ const noteContent = (() => {
     } catch { return null; }
   }
 
-  function clean(html) {
+  function sanitized(html) {
     const parsed = new DOMParser().parseFromString(html, 'text/html');
     const output = document.createElement('div');
     function copy(source, destination) {
@@ -40,35 +40,42 @@ const noteContent = (() => {
       }
     }
     copy(parsed.body, output);
-    return output.innerHTML;
+    return output;
   }
 
-  function plain(html) {
-    const root = new DOMParser().parseFromString(clean(html), 'text/html').body;
-    function text(node) {
-      if (node.nodeType === Node.TEXT_NODE) return node.textContent;
-      if (node.nodeName === 'BR') return '\n';
-      let output = '';
-      for (const child of node.childNodes) {
-        const block = blocks.has(child.nodeName) || ['UL', 'OL'].includes(child.nodeName);
-        if (block && output && !output.endsWith('\n')) output += '\n';
-        output += text(child);
-        if (block && !output.endsWith('\n')) output += '\n';
-      }
-      return output;
+  function text(node) {
+    if (node.nodeType === Node.TEXT_NODE) return node.textContent;
+    if (node.nodeName === 'BR') return '\n';
+    let output = '';
+    for (const child of node.childNodes) {
+      const block = blocks.has(child.nodeName) || ['UL', 'OL'].includes(child.nodeName);
+      if (block && output && !output.endsWith('\n')) output += '\n';
+      output += text(child);
+      if (block && !output.endsWith('\n')) output += '\n';
     }
-    return text(root).trimEnd();
+    return output;
   }
 
-  function outline(html) {
-    const root = new DOMParser().parseFromString(clean(html), 'text/html').body;
+  function tasks(root) {
     return [...root.querySelectorAll('[data-task-id]')].map(line => ({
       id: line.dataset.taskId,
-      text: plain(line.innerHTML).split('\n').find(text => text.trim())?.trim() || 'Untitled task',
+      text: text(line).split('\n').find(text => text.trim())?.trim() || 'Untitled task',
       done: line.dataset.done === 'true',
       remind_at: line.dataset.remindAt ? Number(line.dataset.remindAt) : null,
     }));
   }
 
-  return { clean, plain, outline, validId, webLink };
+  function inspect(html, includeHtml = false) {
+    const root = sanitized(html);
+    const note = { plain: text(root).trimEnd(), lines: tasks(root) };
+    if (includeHtml) note.html = root.innerHTML;
+    return note;
+  }
+
+  return {
+    clean: html => sanitized(html).innerHTML,
+    plain: html => text(sanitized(html)).trimEnd(),
+    outline: html => tasks(sanitized(html)),
+    inspect, validId, webLink,
+  };
 })();

@@ -100,3 +100,11 @@ test('editor keeps ordinary clicks editable and routes modifier-clicks to the de
     editorDom.window.close();
   }
 });
+
+test('search and word count see formatted text without transient task controls', () => {
+  const html = '<blockquote>Ship <strike>today</strike></blockquote><pre>GET /events</pre><div data-task-id="t">Review<button data-editor-ui>Remind</button></div>';
+  const note = content.inspect(html, true);
+  assert.equal(note.plain, 'Ship today\nGET /events\nReview');
+  assert.equal(note.lines[0].text, 'Review');
+  assert.equal(note.html, '<blockquote>Ship <strike>today</strike></blockquote><pre>GET /events</pre><div data-task-id="t">Review</div>');
+});
