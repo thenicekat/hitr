@@ -1235,6 +1235,7 @@ pub fn App() -> Element {
 #[component]
 pub(crate) fn UnlockModal(
     exists: bool,
+    #[props(default)] mcp: bool,
     on_unlocked: EventHandler<()>,
     on_close: EventHandler<()>,
 ) -> Element {
@@ -1279,7 +1280,9 @@ pub(crate) fn UnlockModal(
                     }
                 }
                 div { class: "muted small",
-                    if exists {
+                    if mcp {
+                        "An MCP client tried to use Hitr. Unlocking restores access for all enabled clients under your existing permissions. Retry the call after unlocking."
+                    } else if exists {
                         "Enter your password to use credentials saved on this Mac."
                     } else {
                         "Choose a password for encrypted credential storage. Keep it somewhere safe: a forgotten password cannot be recovered. Notes and public requests work without unlocking."

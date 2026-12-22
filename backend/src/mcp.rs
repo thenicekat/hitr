@@ -42,6 +42,7 @@ pub(super) struct Access {
     json_body_collections: Mutex<BTreeSet<String>>,
     grants: Mutex<Result<grants::Grants, String>>,
     pub(crate) activity: Activity,
+    pub(super) unlock_requested: watch::Sender<Option<Instant>>,
     revoked: watch::Sender<()>,
     pub(super) plugins: plugins::Gateway,
 }
@@ -54,6 +55,7 @@ impl Access {
             json_body_collections: Mutex::new(BTreeSet::new()),
             grants: Mutex::new(Ok(grants::Grants::new())),
             activity: Activity::default(),
+            unlock_requested: watch::channel(None).0,
             revoked: watch::channel(()).0,
             plugins: plugins::Gateway::default(),
         }
@@ -178,7 +180,8 @@ struct Broker {
     requests: Arc<Semaphore>,
 }
 
-const LOCKED: &str = "Unlock the vault in the Hitr desktop app first.";
+const LOCKED: &str =
+    "Unlock the vault in Hitr, then retry this call. Never send the password through MCP.";
 const NO_COLLECTION: &str = "Load a collection in the Hitr desktop app first.";
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -208,6 +211,35 @@ struct SendRequest {
 
 #[rmcp::tool_handler(router = self.active_tools())]
 impl rmcp::ServerHandler for Broker {
+    async fn call_tool(
+        &self,
+        request: rmcp::model::CallToolRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<rmcp::model::CallToolResponse, rmcp::ErrorData> {
+        // Never forward a stale unlock request to a same-named provider tool.
+        if request.name == "hitr_request_unlock" {
+            if request
+                .arguments
+                .as_ref()
+                .is_some_and(|args| !args.is_empty())
+            {
+                return Ok(tool_result(Err(
+                    "This tool takes no arguments. Enter the password only in Hitr.",
+                ))
+                .into());
+            }
+            return Ok(self.hitr_request_unlock().into());
+        }
+        // Previously discovered plugin routes disappear on lock. Prompt at
+        // dispatch so even those cached calls get the same local unlock flow.
+        if self.access.enabled() && self.vault.password.lock().unwrap().is_none() {
+            self.request_prompt();
+            return Ok(tool_result(Err(LOCKED)).into());
+        }
+        let call = rmcp::handler::server::tool::ToolCallContext::new(self, request, context);
+        self.active_tools().call(call).await
+    }
+
     fn get_info(&self) -> rmcp::model::ServerConfig {
         rmcp::model::ServerConfig::new(
             rmcp::model::ServerCapabilities::builder()
@@ -215,6 +247,25 @@ impl rmcp::ServerHandler for Broker {
                 .enable_tool_list_changed()
                 .build(),
         )
+    }
+}
+
+#[tool_router(router = unlock_router)]
+impl Broker {
+    #[tool(
+        description = "Ask Hitr to show its local vault unlock prompt. Takes no password. Wait for the user to unlock Hitr, then refresh the tool list."
+    )]
+    fn hitr_request_unlock(&self) -> CallToolResult {
+        if !self.access.enabled() {
+            return tool_result(Err("Enable MCP in the Hitr desktop app first."));
+        }
+        if self.vault.password.lock().unwrap().is_some() {
+            return tool_result(Ok(json!({"status": "already_unlocked"})));
+        }
+        self.request_prompt();
+        tool_result(Ok(
+            json!({"status": "locked", "next": "Unlock in Hitr, then refresh tools. Never share the password."}),
+        ))
     }
 }
 
@@ -251,6 +302,17 @@ fn tool_result(result: Result<Value, &'static str>) -> CallToolResult {
 }
 
 impl Broker {
+    fn request_prompt(&self) {
+        // Coalesce retries from every bridge, including after dismissal.
+        self.access.unlock_requested.send_if_modified(|last| {
+            if last.is_some_and(|time| time.elapsed() < Duration::from_secs(30)) {
+                return false;
+            }
+            *last = Some(Instant::now());
+            true
+        });
+    }
+
     fn check_access(&self) -> Result<(), &'static str> {
         if !self.access.enabled() {
             return Err("Enable MCP in the Hitr desktop app first.");
@@ -1348,6 +1410,7 @@ mod tests {
     async fn mcp_lists_the_collection_and_blocks_calls_when_locked() {
         let (client, server) = UnixStream::pair().unwrap();
         let broker = fixture();
+        let mut prompts = broker.access.unlock_requested.subscribe();
         let server_broker = broker.clone();
         let session = tokio::spawn(async move {
             server_broker
@@ -1368,12 +1431,15 @@ mod tests {
             json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"search_requests","arguments":{"query":"get widgets"}}}),
             json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"send_request","arguments":{"request_id":"widgets/list.yml","environment":"other"}}}),
             json!({"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"send_request","arguments":{"request_id":"widgets/list.yml","environment":"sandbox","inputs":{"query":{"limit":10}}}}}),
+            json!({"jsonrpc":"2.0","id":9,"method":"tools/list"}),
+            json!({"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"hitr_request_unlock","arguments":{"unexpected":true}}}),
             json!({"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"send_request","arguments":{"request_id":"widgets/list.yml","environment":"sandbox"}}}),
             json!({"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"search_requests","arguments":{"query":""}}}),
+            json!({"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"hitr_request_unlock","arguments":{}}}),
             json!({"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"search_requests","arguments":{"query":""}}}),
         ];
         for message in messages {
-            if message["id"] == 5 {
+            if message["id"] == 9 {
                 *broker.vault.password.lock().unwrap() = None;
                 broker.access.revoke();
             }
@@ -1395,11 +1461,21 @@ mod tests {
             let reply: Value = serde_json::from_str(&reply).unwrap();
             assert_eq!(reply["id"], id);
             let result = &reply["result"];
+            assert_eq!(prompts.has_changed().unwrap(), id == 5);
+            prompts.borrow_and_update();
             match id {
                 1 => assert!(result["capabilities"]["tools"].is_object()),
-                2 => {
+                11 => assert!(result.to_string().contains("takes no arguments")),
+                10 => assert_eq!(result["structuredContent"]["status"], "locked"),
+                2 | 9 => {
                     let tools = result["tools"].as_array().unwrap();
-                    assert_eq!(tools.len(), 2);
+                    assert_eq!(tools.len(), if id == 9 { 3 } else { 2 });
+                    assert_eq!(
+                        tools
+                            .iter()
+                            .any(|tool| tool["name"] == "hitr_request_unlock"),
+                        id == 9
+                    );
                     assert!(tools.iter().any(|tool| tool["name"] == "search_requests"));
                     assert!(tools.iter().any(|tool| tool["name"] == "send_request"));
                 }

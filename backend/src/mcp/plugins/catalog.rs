@@ -261,7 +261,7 @@ pub(super) fn build(
                 let Some((prefix, local)) = name.split_once('_') else {
                     continue;
                 };
-                if prefix != provider.key() || local.is_empty() {
+                if prefix != provider.key() || local.is_empty() || local == "hitr_request_unlock" {
                     continue;
                 }
                 tool.name = local.to_owned().into();

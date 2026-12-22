@@ -12,6 +12,13 @@ static THEME: Asset = asset!("/assets/shared/theme.css");
 static CSS: Asset = asset!("/assets/notes/notes.css");
 static APP_ICON: Asset = asset!("/backend/icons/128x128.png");
 
+#[derive(Clone, Copy, PartialEq)]
+enum Unlock {
+    Manual,
+    Mcp,
+    McpTemporary,
+}
+
 enum NoteAction {
     Select(String),
     Create,
@@ -62,7 +69,7 @@ pub(super) fn Notebook(
     let waiting = crate::activity::pending(&calls.read());
     let mut activity_open = use_signal(|| false);
     let mut vault_status = use_signal(|| None::<(bool, bool)>);
-    let mut unlocking = use_signal(|| false);
+    let mut unlocking = use_signal(|| None::<Unlock>);
     let mut organizing = use_signal(|| false);
     let mut saving_details = use_signal(|| false);
     let mut outlines = use_signal(Vec::<NoteOutline>::new);
@@ -304,6 +311,20 @@ pub(super) fn Notebook(
         });
     });
 
+    let finish_unlock = use_callback(move |()| {
+        let temporary = *unlocking.peek() == Some(Unlock::McpTemporary);
+        unlocking.set(None);
+        if temporary {
+            expanded.set(false);
+            spawn(async move {
+                if let Err(error) = api::resize_notes(false).await {
+                    expanded.set(true);
+                    window_error.set(Some(error));
+                }
+            });
+        }
+    });
+
     use_hook(move || {
         if !floating {
             spawn(async move {
@@ -318,11 +339,35 @@ pub(super) fn Notebook(
         }
         spawn(async move {
             let mut events = document::eval(
-                "await window.__TAURI__.event.listen('vault-locked',()=>dioxus.send(true)); await window.__TAURI__.event.listen('vault-unlocked',()=>dioxus.send(true)); dioxus.send(true); await new Promise(()=>{});",
+                "const listen = window.__TAURI__.event.listen;
+                 await listen('vault-locked',()=>dioxus.send(false));
+                 await listen('vault-unlocked',()=>dioxus.send(false));
+                 await listen('mcp-unlock-requested',()=>dioxus.send(true));
+                 dioxus.send(false); await new Promise(()=>{});",
             );
-            while events.recv::<bool>().await.is_ok() {
+            while let Ok(prompt) = events.recv::<bool>().await {
                 match api::vault_status().await {
-                    Ok(status) => vault_status.set(Some((status.unlocked, status.exists))),
+                    Ok(status) => {
+                        vault_status.set(Some((status.unlocked, status.exists)));
+                        if status.unlocked && unlocking.peek().is_some() {
+                            finish_unlock.call(());
+                        } else if prompt
+                            && status.exists
+                            && !status.unlocked
+                            && unlocking.peek().is_none()
+                        {
+                            browsing.set(false);
+                            unlocking.set(Some(if *expanded.peek() {
+                                Unlock::Mcp
+                            } else {
+                                Unlock::McpTemporary
+                            }));
+                            if let Err(error) = api::resize_notes(true).await {
+                                unlocking.set(None);
+                                window_error.set(Some(error));
+                            }
+                        }
+                    }
                     Err(error) => {
                         vault_status.set(None);
                         window_error.set(Some(error));
@@ -526,17 +571,10 @@ pub(super) fn Notebook(
                             });
                         }, "Lock vault & pause MCP" }
                         } else if let Some((false, _)) = vault_status() {
-                            button { class: "agent-pause", disabled: busy(), onclick: move |_| unlocking.set(true), "Unlock vault" }
+                            button { class: "agent-pause", disabled: busy(), onclick: move |_| unlocking.set(Some(Unlock::Manual)), "Unlock vault" }
                         }
                     }
-                    if unlocking() {
-                        crate::app::UnlockModal {
-                            exists: vault_status().is_some_and(|(_, exists)| exists),
-                            on_unlocked: move |_| { unlocking.set(false); window_error.set(None); },
-                            on_close: move |_| unlocking.set(false),
-                        }
-                    }
-                } else if onboarding_open() && ready() {
+                } else if onboarding_open() && ready() && unlocking() != Some(Unlock::McpTemporary) {
                     Onboarding {
                         step: onboarding_step,
                         busy: busy(),
@@ -546,7 +584,8 @@ pub(super) fn Notebook(
                         on_apis: move |_| leave_note.call(true),
                         on_collapse: move |_| leave_note.call(false),
                     }
-                } else {
+                } else if unlocking() != Some(Unlock::McpTemporary) {
+                    // A temporary prompt must never mount a stale copy of the workspace draft.
                     if floating && browsing() {
                         dialog {
                             id: "note-picker",
@@ -830,6 +869,14 @@ pub(super) fn Notebook(
                                 if words() == 1 { "1 word" } else { "{words} words" }
                             }
                         }
+                    }
+                }
+                if let Some(reason) = unlocking() {
+                    crate::app::UnlockModal {
+                        exists: vault_status().is_some_and(|(_, exists)| exists),
+                        mcp: reason != Unlock::Manual,
+                        on_unlocked: move |_| { finish_unlock.call(()); window_error.set(None); },
+                        on_close: finish_unlock,
                     }
                 }
             }

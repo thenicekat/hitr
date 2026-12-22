@@ -435,7 +435,18 @@ impl Broker {
             LazyLock::new(|| catalog::router(&BTreeMap::new()));
         static EMPTY: LazyLock<Arc<ToolRouter<Broker>>> =
             LazyLock::new(|| Arc::new(ToolRouter::new()));
-        if self.access.enabled() && self.vault.password.lock().unwrap().is_some() {
+        static UNLOCK: LazyLock<Arc<ToolRouter<Broker>>> =
+            LazyLock::new(|| Arc::new(Broker::unlock_router()));
+        static LOCKED: LazyLock<Arc<ToolRouter<Broker>>> =
+            LazyLock::new(|| Arc::new(Broker::tool_router() + Broker::unlock_router()));
+        if self.access.enabled() {
+            if self.vault.password.lock().unwrap().is_none() {
+                return if self.provider.is_some() {
+                    UNLOCK.clone()
+                } else {
+                    LOCKED.clone()
+                };
+            }
             let mut data = self.access.plugins.data.lock().unwrap();
             if let Some(provider) = self.provider {
                 let Connections {

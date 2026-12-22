@@ -12,6 +12,10 @@ HITR connects to hosted MCP servers and adapts the Slack and self-hosted Grafana
 
 The switch above the list controls **All**, **Read-only** or **May write**, including all pages and tools hidden by search. HITR confirms both directions and shows how many permissions will change. When some tools are on, choose which direction to apply. **Enabled** shows just the tools agents can use and lets you turn them off individually.
 
+When a tool call encounters a locked vault, Hitr opens a local password prompt in its floating window. You can also call `hitr_request_unlock` with no arguments. Enter your password only in Hitr. Unlocking restores existing grants for all enabled clients. Refresh the tool list and retry the blocked call yourself. Hitr never replays it automatically.
+
+Discovery alone stays quiet. Prompts require an existing vault and enabled MCP access. Hitr limits prompts to one every 30 seconds across all clients.
+
 Locking the vault or quitting closes live sessions. Unlocking starts fresh discovery for saved connections. Turning MCP off suspends agent access. Disconnecting or switching accounts deletes the local credentials and grants. An in-flight provider request may still finish.
 
 ### Optional provider names in MCP clients
@@ -29,7 +33,7 @@ The default `hitr mcp` command keeps a single connection for saved requests and 
 }
 ```
 
-Use matching desktop and bridge builds that support the flag. Each bridge shows just that provider’s enabled tools and drops the provider prefix. Long or dotted tool names keep their shortened identifiers. For example, OpenCode can call `tools.github.list_tags`. A locked vault, disabled access or disconnected account leaves this view empty. Unknown or unavailable providers fail at startup.
+Use matching desktop and bridge builds that support the flag. Each bridge shows just that provider’s enabled tools and drops the provider prefix. Long or dotted tool names keep their shortened identifiers. For example, OpenCode can call `tools.github.list_tags`. Disabled access or a disconnected provider leaves the unlocked view empty. While MCP is enabled and the vault is locked, the only tool in this provider view is `hitr_request_unlock`. Unknown or unavailable providers fail at startup.
 
 Each entry consumes one of the desktop’s eight concurrent local connections. Use the combined entry for broad catalogs or saved requests. Enabling both layouts in the same client duplicates tools. These views simplify discovery only. The desktop still grants tool access to all local clients, and each call checks the same account and permission as the combined entry.
 

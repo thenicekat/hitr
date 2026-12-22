@@ -1315,7 +1315,18 @@ fn resize_notes(window: tauri::WebviewWindow, expanded: bool) -> Result<(), Stri
     if window.label() != "notes" {
         return Err("Only the notes window can be resized".into());
     }
-    notes_window::resize(&window, expanded)
+    notes_window::resize(&window, expanded)?;
+    if expanded {
+        window.show().map_err(|e| e.to_string())?;
+        window.set_focus().map_err(|e| e.to_string())?;
+    } else if window
+        .get_webview_window("main")
+        .is_some_and(|main| main.is_visible().unwrap_or(false))
+    {
+        // A temporary MCP prompt can surface the panel over the main workspace.
+        window.hide().map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -1363,11 +1374,21 @@ pub fn run() {
             });
             #[cfg(unix)]
             {
-                let mut changes = app.state::<AppState>().mcp_access.activity.subscribe();
+                let access = &app.state::<AppState>().mcp_access;
+                let mut changes = access.activity.subscribe();
+                let mut prompts = access.unlock_requested.subscribe();
                 let handle = app.handle().clone();
                 tauri::async_runtime::spawn(async move {
-                    while changes.changed().await.is_ok() {
-                        let _ = handle.emit("mcp-activity-changed", ());
+                    loop {
+                        tokio::select! {
+                            Ok(()) = changes.changed() => { let _ = handle.emit("mcp-activity-changed", ()); }
+                            Ok(()) = prompts.changed() => {
+                                if handle.state::<AppState>().mcp_access.enabled() && vault::vault_exists() {
+                                    let _ = handle.emit_to("notes", "mcp-unlock-requested", ());
+                                }
+                            }
+                            else => break,
+                        }
                     }
                 });
             }

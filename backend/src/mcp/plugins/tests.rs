@@ -676,4 +676,13 @@ fn scoped_tools_keep_the_original_grant_and_fail_closed() {
     }
     broker.access.lock_session();
     assert!(scoped.active_tools().list_all().is_empty());
+    *broker.vault.password.lock().unwrap() = None;
+    let prompts = broker.access.unlock_requested.subscribe();
+    let tools = scoped.active_tools().list_all();
+    assert_eq!(tools.len(), 1);
+    assert_eq!(tools[0].name, "hitr_request_unlock");
+    assert!(!prompts.has_changed().unwrap());
+    scoped.hitr_request_unlock();
+    assert!(prompts.has_changed().unwrap());
+    assert!(broker.vault.password.lock().unwrap().is_none());
 }
