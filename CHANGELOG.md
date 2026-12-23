@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 0.5.8 (2026-12-24)
+
+- Detect signed-in GitHub accounts on older versions of the GitHub CLI.
+- Clarify plugin sign-in options, connection errors, and which tools agents can use.
+- Speed up large OpenAPI imports by syncing new files together.
+- Treat `hide_secret=true` and `hide_secret=false` in URLs and query parameters as flags so they no longer prompt for a vault unlock.
+- Reduce copying during MCP tool discovery and calls, and skip redundant credential scans for responses without JSON escapes.
+
 ## 0.5.7 (2026-12-22)
 
 - Browse notes in the workspace sidebar. Press **⌘F** to search titles and text in either window, then use the arrow keys and Enter to open a match.
