@@ -225,6 +225,24 @@ input:focus, textarea:focus { outline: none; }
   .import-dialog .import-file-path { flex-basis: 100%; }
 }
 
+.ai-providers { padding: 14px 0; border-bottom: 1px solid var(--border); }
+.ai-providers .mcp-hint { text-wrap: pretty; }
+.ai-heading, .ai-heading strong, .ai-connection, .ai-actions {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+}
+.ai-heading { justify-content: space-between; }
+.ai-heading .appearance { font-size: 12px; }
+.ai-heading .appearance button { padding: 4px 12px; }
+.ai-connection, .ai-actions { margin-top: 10px; font-size: 12px; }
+.ai-actions { justify-content: flex-end; }
+.ai-connection .mcp-status { margin: 0 auto 0 0; }
+.ai-model { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; max-width: 100%; }
+.ai-model-error { order: 1; width: 100%; }
+.ai-model :is(input, select) {
+  width: 185px; max-width: 100%; min-height: 28px; padding: 5px 8px; background: var(--bg2);
+  border: 1px solid var(--edge); border-radius: var(--control-radius);
+}
+.ai-model :is(input, select):focus { border-color: var(--focus); box-shadow: 0 0 0 2px var(--tint); }
 .mcp-access { padding: 16px 0; }
 .mcp-setup { padding: 14px 0; border-top: 1px solid var(--border); }
 .mcp-access-row { margin-top: 14px; display: flex; justify-content: space-between; align-items: center; gap: 12px; }

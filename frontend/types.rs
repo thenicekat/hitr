@@ -14,6 +14,10 @@ pub struct CollectionPreferences {
     pub side_by_side: bool,
 }
 
+#[path = "../shared/agents.rs"]
+mod agents;
+pub use agents::*;
+
 #[path = "../shared/plugins.rs"]
 mod plugin_types;
 pub use plugin_types::*;

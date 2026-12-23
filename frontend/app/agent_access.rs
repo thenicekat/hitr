@@ -1,4 +1,5 @@
 mod client;
+mod providers;
 use crate::{api, types::*};
 use dioxus::prelude::*;
 use std::future::Future;
@@ -112,6 +113,9 @@ pub(super) fn AgentAccess(
                 }
                 if visible && show_activity() {
                     crate::activity::Activity { calls }
+                }
+                if visible && !show_activity() {
+                    providers::Providers {}
                 }
                 div { class: "mcp-access", hidden: show_activity(),
                     div { class: "mcp-access-row",

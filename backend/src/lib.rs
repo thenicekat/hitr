@@ -14,6 +14,9 @@
 //! All three are behind Mutexes; long-running work (`load`) is dispatched to
 //! `spawn_blocking` so the IPC event loop stays responsive.
 
+#[path = "../../shared/agents.rs"]
+mod agent_types;
+mod agents;
 mod credentials;
 mod curl;
 mod history;
@@ -1452,6 +1455,11 @@ pub fn run() {
             set_root,
             load,
             vault_status,
+            agents::agent_settings,
+            agents::save_agent_settings,
+            agents::agent_status,
+            agents::agent_models,
+            agents::test_agent,
             mcp_help,
             mcp_activity,
             decide_mcp_request,

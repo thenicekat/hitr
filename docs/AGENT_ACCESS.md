@@ -1,6 +1,16 @@
-# Agent access (MCP)
+# Agent access
 
 The activity panel and approvals require Hitr 0.4.0 or later. **v0.3.7 sends all allowed requests immediately**, including temporary writes.
+
+## Use a local AI provider
+
+Open **Agent Access & Environments → AI provider**. Choose **Codex** or **Claude Code** to check the CLI’s sign-in status. If needed, run `codex login` or `claude auth login` in Terminal and click **Refresh sign-in** in Hitr. Credentials stay with the CLI.
+
+Under **Model**, choose **Default model** to let the CLI decide, select a model from its list or choose **Custom model…** to enter a model ID. HITR reads the list from the signed-in CLI without sending a prompt. **Refresh sign-in** also reloads the list. Your plan determines which models you can use. Choose **Save provider**. Hitr remembers a separate model for each CLI across collections. **Off** disables the selection without signing you out.
+
+**Test connection** sends a fixed prompt asking for `HITR_OK` through the saved provider. This can consume plan usage. The test runs in an empty temporary directory. Hitr supplies no notes, requests, plugin results or vault credentials. Selecting a provider leaves MCP and all grants unchanged.
+
+Hitr looks for the CLI in `~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`, `~/.npm-global/bin`, `~/.volta/bin` and the NVM default when it names a specific installed version. Use a current CLI. Hitr runs Codex with `--ignore-user-config` and Claude Code with `--safe-mode`. Codex can still include global instructions from its own `AGENTS.md`. The test does not load your shell profile or inherit API keys from the environment.
 
 ## Plugins
 

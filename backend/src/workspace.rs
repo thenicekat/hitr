@@ -14,6 +14,7 @@ pub struct Preferences {
     pub sessions: BTreeMap<String, CollectionSession>,
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     pub mcp_json_body_collections: BTreeSet<String>,
+    pub agent: crate::agent_types::AgentSettings,
     pub history_enabled: bool,
     pub side_by_side: bool,
 }
@@ -24,6 +25,7 @@ impl Default for Preferences {
             recent: Vec::new(),
             sessions: BTreeMap::new(),
             mcp_json_body_collections: BTreeSet::new(),
+            agent: Default::default(),
             history_enabled: true,
             side_by_side: false,
         }

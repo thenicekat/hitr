@@ -89,6 +89,12 @@ command!(import_openapi<'a>(
     fill_empty_bodies: bool,
 ) -> ImportStats);
 
+command!(agent_settings() -> AgentSettings);
+command!(save_agent_settings(settings: AgentSettings) -> ());
+command!(agent_status(agent: AgentCli) -> AgentStatus);
+command!(agent_models(agent: AgentCli) -> Vec<AgentModel>);
+command!(test_agent() -> ());
+
 command!(mcp_help() -> McpHelp);
 command!(mcp_activity() -> Vec<AgentCall>);
 command!(decide_mcp_request(id: u64, allow: bool) -> ());

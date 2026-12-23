@@ -101,7 +101,14 @@ async function run() {
         cli: provider === 'github',
       }));
       window.pluginFixtures = plugins;
+      window.agentSettings = { selected: null, codex_model: '', claude_model: '' };
+      window.agentStatus = { codex: 'signed_in', claude: 'signed_out' };
+      window.agentTests = 0;
       window.githubLogins = [];
+      window.agentModels = {
+        codex: [{ id: 'gpt-fixture', name: 'GPT Fixture' }],
+        claude: [{ id: 'opus[1m]', name: 'Opus' }],
+      };
       window.__TAURI__ = {
         event: { listen: async () => () => {} },
         core: {
@@ -120,10 +127,23 @@ async function run() {
                 return { follow_system: true, tint: 'Graphite' };
               case 'vault_status':
                 return { exists: true, unlocked: true };
+              case 'agent_settings':
+                return window.agentSettings;
               case 'github_accounts':
                 if (window.githubLogins === null) throw 'Couldn’t verify your GitHub CLI account.';
                 if (window.githubLogins === 'pending') return new Promise(resolve => { window.finishGithub = resolve; });
                 return window.githubLogins;
+              case 'agent_models':
+                if (!window.agentModels[a.agent]) throw 'Catalog unavailable';
+                return window.agentModels[a.agent];
+              case 'agent_status':
+                return window.agentStatus[a.agent];
+              case 'save_agent_settings':
+                window.agentSettings = a.settings;
+                break;
+              case 'test_agent':
+                window.agentTests++;
+                break;
               case 'mcp_help':
                 return {
                   plugins,
@@ -349,6 +369,52 @@ async function run() {
         await page.locator('.plugin-confirm .plugin-action').click();
       }
       await page.locator('#workspace-agent-access-tab').click();
+      const ai = page.getByRole('region', { name: 'AI providers' });
+      const choose = name => ai.getByRole('button', { name, exact: true }).click();
+      await ai.getByRole('button', { name: 'Off', pressed: true }).waitFor();
+      await choose('Claude Code');
+      await ai.getByText('claude auth login').waitFor();
+      await page.evaluate(() => { window.agentStatus.claude = 'missing'; });
+      await choose('Refresh sign-in');
+      await ai.getByText('CLI not found').waitFor();
+      await choose('Codex');
+      await ai.getByText('Signed in', { exact: true }).waitFor();
+      const model = ai.getByRole('combobox', { name: 'Model', exact: true });
+      await model.selectOption({ label: 'GPT Fixture' });
+      await choose('Save provider');
+      await ai.getByText('Provider settings saved.').waitFor();
+      assert.equal(await page.evaluate(() => window.agentSettings.codex_model), 'gpt-fixture');
+      await page.evaluate(() => { window.agentStatus.claude = 'signed_in'; });
+      await choose('Claude Code');
+      await model.selectOption({ label: 'Opus' });
+      await choose('Save provider');
+      await ai.getByText('Provider settings saved.').waitFor();
+      assert.equal(await page.evaluate(() => window.agentSettings.claude_model), 'opus[1m]');
+      await page.evaluate(() => { window.agentModels.codex = null; });
+      await choose('Codex');
+      await ai.getByText(/Model list unavailable/).waitFor();
+      assert.equal(await model.inputValue(), 'gpt-fixture');
+      await page.evaluate(() => { window.agentModels.codex = [{ id: 'gpt-fixture', name: 'GPT Fixture' }]; });
+      await choose('Refresh sign-in');
+      await model.locator('option', { hasText: 'GPT Fixture' }).waitFor({ state: 'attached' });
+      assert.equal(await model.inputValue(), 'gpt-fixture');
+      await model.selectOption({ label: 'Default model' });
+      await model.selectOption({ label: 'Custom model…' });
+      await ai.getByLabel('Custom model ID').fill('fixture-model');
+      await choose('Save provider');
+      await ai.getByText('Provider settings saved.').waitFor();
+      assert.equal(await page.evaluate(() => window.agentTests), 0);
+      await choose('Test connection');
+      await ai.getByText('Connection verified.').waitFor();
+      assert.equal(await page.evaluate(() => window.agentTests), 1);
+      await pluginsTab.click();
+      await page.locator('#workspace-agent-access-tab').click();
+      await ai.getByText('Signed in', { exact: true }).waitFor();
+      assert.equal(await model.inputValue(), 'fixture-model');
+      await choose('Off');
+      await choose('Save provider');
+      await ai.getByText('Provider settings saved.').waitFor();
+      assert.equal(await page.evaluate(() => window.agentSettings.selected ?? null), null);
       await page.getByLabel('Agent configuration format').selectOption('codex');
       await page.getByText('[mcp_servers.hitr]', { exact: true }).waitFor();
       await page.getByLabel('Agent configuration format').selectOption('json');
