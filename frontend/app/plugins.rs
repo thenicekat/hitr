@@ -436,6 +436,9 @@ fn Detail(
                             span { class: "plugin-live", "Connected" }
                         }
                     }
+                    if !plugin.connected && !locked {
+                        p { class: "plugin-description", "{id.summary()}" }
+                    }
                     if let Some(login) = plugin.account.as_ref().filter(|_|!locked) {
                         span { class: "plugin-account",
                             if id == Provider::GitHub {
@@ -549,7 +552,7 @@ fn Detail(
                         }
                     }
                 }
-                signin::Choices { plugin: plugin.clone(), busy, on_run }
+                signin::Choices { plugin: plugin.clone(), busy, on_run, on_toast }
             } else {
                 if !enabled || !ready {
                     div { class: "plugin-next",
@@ -580,9 +583,28 @@ fn Detail(
                     on_toast,
                 }
             }
-            p { class: "plugin-session",
-                Icon { symbol: Symbol::Locked }
-                "HITR encrypts credentials and tool permissions in your vault. Locking pauses access. Disconnect to erase this connection."
+            if !id.coming_soon() {
+                footer { class: "plugin-session",
+                    if !locked && !plugin.connected {
+                        p {
+                            Icon { symbol: Symbol::Tune }
+                            span {
+                                if !plugin.saved { "Tools are off by default. " }
+                                "All local agents can use enabled tools without asking again."
+                            }
+                        }
+                    }
+                    p {
+                        Icon { symbol: Symbol::Locked }
+                        if locked {
+                            "Plugin access is paused until you unlock your vault."
+                        } else if plugin.connected || plugin.saved {
+                            "Lock your vault to pause access. Disconnect to remove saved credentials and permissions."
+                        } else {
+                            "HITR encrypts credentials and permissions in your vault. Lock it to pause access."
+                        }
+                    }
+                }
             }
         }
     }

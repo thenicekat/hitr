@@ -98,9 +98,10 @@ async function run() {
         browser: true,
         configured: false,
         write_scope: true,
-        cli: false,
+        cli: provider === 'github',
       }));
       window.pluginFixtures = plugins;
+      window.githubLogins = [];
       window.__TAURI__ = {
         event: { listen: async () => () => {} },
         core: {
@@ -119,6 +120,10 @@ async function run() {
                 return { follow_system: true, tint: 'Graphite' };
               case 'vault_status':
                 return { exists: true, unlocked: true };
+              case 'github_accounts':
+                if (window.githubLogins === null) throw 'Couldn’t verify your GitHub CLI account.';
+                if (window.githubLogins === 'pending') return new Promise(resolve => { window.finishGithub = resolve; });
+                return window.githubLogins;
               case 'mcp_help':
                 return {
                   plugins,
@@ -187,6 +192,17 @@ async function run() {
     await page.goto(origin);
     try {
       const pluginsTab = page.getByRole('tab', { name: 'Plugins', exact: true });
+      const footer = page.locator('.plugin-session');
+      const checkSetupFooter = async () => {
+        await footer.getByText(/Tools are off by default/).waitFor();
+        assert.match(await footer.innerText(), /HITR encrypts credentials and permissions in your vault/);
+        assert.equal(await page.locator('.signin-options').getByText(/Tools start off|Tools are off by default/).count(), 0);
+      };
+      const checkConnectedFooter = async () => {
+        await footer.getByText(/Disconnect to remove saved credentials and permissions/).waitFor();
+        assert.equal(await footer.locator('p').count(), 1);
+        assert.equal(await page.locator('.tool-hint').count(), 1);
+      };
       await pluginsTab.click();
       assert.equal(await pluginsTab.getAttribute('aria-selected'), 'true');
       assert.equal(await page.locator('#workspace-requests').isVisible(), false);
@@ -246,6 +262,8 @@ async function run() {
       await page.getByTitle('Refresh plugins').click();
       await page.locator('[data-plugin=grafana]').getByText('Sign in again').click();
       await page.getByText('Sign in again.', {exact:true}).waitFor();
+      assert.doesNotMatch(await footer.innerText(), /Tools are off by default/);
+      assert.match(await footer.innerText(), /All local agents/);
       assert.equal(await page.getByText('Retry connection').count(), 0);
       assert.equal(await page.locator('.plugin-tool').count(), 0);
       await page.evaluate(() => Object.assign(window.pluginFixtures.find(p => p.provider === 'grafana'), {
@@ -254,12 +272,29 @@ async function run() {
       await page.locator('.plugin-back').click();
       await page.locator('[data-plugin=github]').click();
       await page.getByText('Continue in browser').waitFor();
+      await checkSetupFooter();
+      await page.getByText('Use GitHub CLI', { exact: true }).click();
+      await page.getByText('gh auth login --hostname github.com').waitFor();
+      assert.equal(await page.locator('.account-choice').count(), 0);
+      await page.evaluate(() => { window.githubLogins = null; });
+      await page.getByRole('button', { name: 'Check again' }).click();
+      await page.getByText('gh auth status --hostname github.com').waitFor();
+      await page.locator('.signin-method [role=alert]').waitFor();
+      await page.evaluate(() => { window.githubLogins = 'pending'; });
+      await page.getByRole('button', { name: 'Check again' }).click();
+      await page.getByText('Checking GitHub CLI…').waitFor();
+      assert.equal(await page.locator('.signin-method [role=alert]').count(), 0);
+      await page.evaluate(() => window.finishGithub(['alice', 'bob']));
+      await page.getByText('Continue as @alice').waitFor();
+      await page.getByText('Continue as @bob').waitFor();
+      await page.getByText('Change method').click();
       await page
         .getByText('Use a personal access token', { exact: true })
         .click();
       await page.locator('#github-token').fill('demo');
       await page.getByText('Connect GitHub', { exact: true }).click();
       await page.getByTitle('Refresh GitHub tools').waitFor();
+      await checkConnectedFooter();
       await page.locator('.plugin-back').click();
       await page
         .locator('.catalog-tabs button')
@@ -275,6 +310,7 @@ async function run() {
       await page.setViewportSize({ width: 840, height: 690 });
       for (const provider of providers.filter((p) => p !== 'github' && !/^(gmail|google|outlook)/.test(p))) {
         await page.locator('[data-plugin=' + provider + ']').click();
+        await checkSetupFooter();
         if (provider === 'grafana' || provider === 'slack') {
           await page.locator('.token-alternative summary').click();
           if (provider === 'grafana')
@@ -300,6 +336,8 @@ async function run() {
           await page.getByPlaceholder('Find a tool').clear();
         }
         const switches = page.locator('.plugin-tool [role=switch]');
+        await switches.first().waitFor();
+        await checkConnectedFooter();
         await switches.first().click();
         await page.locator('.plugin-tool [aria-checked=true]').waitFor();
         await switches.last().click();

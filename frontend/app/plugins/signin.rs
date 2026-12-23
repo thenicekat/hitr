@@ -1,11 +1,15 @@
 use super::*;
 
 #[component]
-pub(super) fn Choices(plugin: PluginStatus, busy: bool, on_run: EventHandler<Action>) -> Element {
+pub(super) fn Choices(
+    plugin: PluginStatus,
+    busy: bool,
+    on_run: EventHandler<Action>,
+    on_toast: EventHandler<String>,
+) -> Element {
     let id = plugin.provider;
     let mut method = use_signal(|| None::<SignIn>);
     rsx! {
-        p { class: "plugin-description", "{id.summary()}" }
         if id != Provider::GitHub {
             Setup {
                 id,
@@ -17,17 +21,25 @@ pub(super) fn Choices(plugin: PluginStatus, busy: bool, on_run: EventHandler<Act
         } else {
             section { class: "signin-options", aria_label: "Sign in to GitHub",
                 if let Some(choice) = method() {
-                    button {
-                        class: "btn ghost signin-return",
-                        disabled: busy,
-                        onclick: move |_| method.set(None),
-                        Icon { symbol: Symbol::Back }
-                        "Other sign-in options"
-                    }
-                    if choice == SignIn::Cli {
-                        Accounts { on_run, busy }
-                    } else {
-                        PersonalToken { on_run, busy }
+                    div { class: "signin-method",
+                        div { class: "signin-method-heading",
+                            if choice == SignIn::Cli {
+                                h2 { Icon { symbol: Symbol::Terminal } "GitHub CLI" }
+                            } else {
+                                label { r#for: "github-token", Icon { symbol: Symbol::Key } "Personal access token" }
+                            }
+                            button {
+                                class: "btn small",
+                                disabled: busy,
+                                onclick: move |_| method.set(None),
+                                "Change method"
+                            }
+                        }
+                        if choice == SignIn::Cli {
+                            Accounts { on_run, busy, on_toast }
+                        } else {
+                            PersonalToken { on_run, busy }
+                        }
                     }
                 } else {
                     h2 { "Sign in to GitHub" }
@@ -70,9 +82,6 @@ pub(super) fn Choices(plugin: PluginStatus, busy: bool, on_run: EventHandler<Act
                     }
                 }
             }
-        }
-        p { class: "plugin-assist",
-            "Tools start off. All local agents can use enabled tools without asking again."
         }
     }
 }
@@ -245,9 +254,6 @@ fn Setup(
                         "Continuing may register HITR as a public OAuth client with {id.name()}. You’ll review access in your browser."
                     }
                 }
-                p {
-                    "Tools start off. HITR encrypts your sign-in in the vault and restores it after unlock."
-                }
                 button {
                     class: "btn plugin-action",
                     disabled: busy || (!hosted && !configured && client_id.read().trim().is_empty()),
@@ -332,39 +338,63 @@ fn Setup(
 }
 
 #[component]
-fn Accounts(on_run: EventHandler<Action>, busy: bool) -> Element {
+fn Accounts(on_run: EventHandler<Action>, busy: bool, on_toast: EventHandler<String>) -> Element {
     let mut accounts = use_resource(api::github_accounts);
+    let pending = *accounts.state().read() == UseResourceState::Pending;
+    let result = accounts.read();
+    let command = if matches!(result.as_ref(), Some(Err(_))) {
+        "gh auth status --hostname github.com"
+    } else {
+        "gh auth login --hostname github.com"
+    };
+    let names = result
+        .as_ref()
+        .and_then(|r| r.as_deref().ok())
+        .unwrap_or_default();
     rsx! {
-        h2 { "Choose a GitHub account" }
-        p { "This won’t change the active account in your terminal." }
-        match &*accounts.read() {
-            None => rsx! {
-                div { class: "plugin-wait", role: "status",
-                    span { class: "plugin-spinner" }
-                    "Checking GitHub CLI…"
-                }
-            },
-            Some(Err(message)) => rsx! {
-                p { class: "plugin-error", role: "alert", "{message}" }
-                button { class: "btn ghost", onclick: move |_| accounts.restart(), "Check again" }
-            },
-            Some(Ok(names)) => rsx! {
-                for account in names {
-                    button {
-                        class: "signin-choice account-choice",
-                        disabled: busy,
-                        onclick: {
-                            let login = account.clone();
-                            move |_| on_run.call(Action::Connect(SignIn::Cli, Some(login.clone()), None))
-                        },
-                        Icon { symbol: Symbol::Terminal }
-                        span {
-                            strong { "Continue as @{account}" }
-                        }
-                        Icon { symbol: Symbol::Back }
+        if pending {
+            div { class: "plugin-wait", role: "status",
+                span { class: "plugin-spinner", aria_hidden: "true" }
+                "Checking GitHub CLI…"
+            }
+        } else if !names.is_empty() {
+            p { "Choose an account to connect. Your active account in Terminal won’t change." }
+            for account in names {
+                button {
+                    class: "signin-choice account-choice",
+                    disabled: busy,
+                    onclick: {
+                        let login = account.clone();
+                        move |_| on_run.call(Action::Connect(SignIn::Cli, Some(login.clone()), None))
+                    },
+                    Icon { symbol: Symbol::Terminal }
+                    span {
+                        strong { "Continue as @{account}" }
                     }
+                    Icon { symbol: Symbol::Back }
                 }
-            },
+            }
+        } else {
+            if let Some(Err(message)) = result.as_ref() {
+                p { class: "plugin-error", role: "alert", "{message}" }
+            } else {
+                p { role: "status", "No accounts found. Run this command in Terminal to sign in, then check again." }
+            }
+            div { class: "signin-cli-actions",
+                button {
+                    class: "signin-command",
+                    title: "Copy command",
+                    aria_label: "Copy command",
+                    onclick: move |_| copy_to_clipboard(command, "Command copied", on_toast),
+                    code { "{command}" }
+                    Icon { symbol: Symbol::Copy }
+                }
+                button { class: "btn plugin-action", disabled: busy,
+                    onclick: move |_| accounts.restart(),
+                    Icon { symbol: Symbol::Refresh }
+                    "Check again"
+                }
+            }
         }
     }
 }
@@ -380,9 +410,8 @@ fn PersonalToken(on_run: EventHandler<Action>, busy: bool) -> Element {
         on_run.call(Action::Connect(SignIn::Token, None, Some(token)));
     });
     rsx! {
-        label { r#for: "github-token", "GitHub personal access token" }
         p {
-            "Use a fine-grained token with the fewest permissions you need. HITR saves it in your encrypted vault."
+            "Use a fine-grained token with only the permissions you need."
         }
         div { class: "plugin-token",
             input {
