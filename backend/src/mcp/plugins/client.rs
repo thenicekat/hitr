@@ -220,11 +220,15 @@ impl Client {
         let mut params = json!({});
         let mut remaining = DISCOVERY_LIMIT;
         for _ in 0..16 {
-            let list = self.rpc("tools/list", params).await?;
+            let mut list = self.rpc("tools/list", params).await?;
             remaining = remaining
                 .checked_sub(list.to_string().len())
                 .ok_or(INVALID)?;
-            for entry in list["tools"].as_array().ok_or(INVALID)? {
+            for entry in list
+                .get_mut("tools")
+                .and_then(Value::as_array_mut)
+                .ok_or(INVALID)?
+            {
                 let name = entry["name"].as_str().ok_or(INVALID)?;
                 if name.is_empty()
                     || name.len() > 128
@@ -236,12 +240,14 @@ impl Client {
                 {
                     return Err(INVALID);
                 }
-                let schema = entry["inputSchema"]
-                    .as_object()
-                    .filter(|v| v.get("type") == Some(&json!("object")))
-                    .ok_or(INVALID)?;
                 let description = entry["description"].as_str().unwrap_or(name).to_owned();
-                let mut tool = Tool::new(name.to_owned(), description, schema.clone());
+                let name = name.to_owned();
+                let schema = entry
+                    .get_mut("inputSchema")
+                    .and_then(Value::as_object_mut)
+                    .filter(|v| v.get("type").and_then(Value::as_str) == Some("object"))
+                    .ok_or(INVALID)?;
+                let mut tool = Tool::new(name, description, std::mem::take(schema));
                 let hints = &entry["annotations"];
                 if hints["readOnlyHint"] == true && hints["destructiveHint"] != true {
                     tool.annotations = Some(rmcp::model::ToolAnnotations::new().read_only(true));
@@ -272,28 +278,37 @@ impl Client {
         params: Value,
         vault: &VaultState,
     ) -> Result<Value, &'static str> {
-        let result = self.rpc("tools/call", params).await?;
-        let output = {
-            // Only forward tool data. Don't pass through server UI or resource metadata.
-            let mut content = vec![];
-            for item in result["content"].as_array().ok_or(INVALID)? {
-                let text = match item["type"].as_str() {
-                    Some("text") => item["text"].as_str(),
-                    Some("resource") => item["resource"]["text"].as_str(),
-                    _ => None,
-                }
-                .ok_or("HITR only shares text and structured data from plugins.")?;
-                if let Ok(value) = serde_json::from_str::<Value>(text) {
-                    self.guard(&value, vault).await?;
-                }
-                content.push(json!({"type":"text","text":text}));
+        let mut result = self.rpc("tools/call", params).await?;
+        // Only forward tool data. Don't pass through server UI or resource metadata.
+        let mut content = Vec::new();
+        for item in result
+            .get_mut("content")
+            .and_then(Value::as_array_mut)
+            .ok_or(INVALID)?
+        {
+            let resource = item["type"] == "resource";
+            let source = if resource {
+                item.get_mut("resource")
+            } else if item["type"] == "text" {
+                Some(item)
+            } else {
+                None
+            };
+            let Some(Value::String(text)) = source.and_then(|v| v.get_mut("text")) else {
+                return Err("HITR only shares text and structured data from plugins.");
+            };
+            if let Ok(value) = serde_json::from_str::<Value>(text) {
+                self.guard(&value, vault).await?;
             }
-            let mut clean = json!({"content":content});
-            if result["structuredContent"].is_object() {
-                clean["structuredContent"] = result["structuredContent"].clone();
-            }
-            clean
-        };
+            let mut block = json!({"type":"text"});
+            block["text"] = Value::String(std::mem::take(text));
+            content.push(block);
+        }
+        let mut output = json!({});
+        output["content"] = Value::Array(content);
+        if result["structuredContent"].is_object() {
+            output["structuredContent"] = result["structuredContent"].take();
+        }
         self.guard(&output, vault).await?;
         Ok(output)
     }
