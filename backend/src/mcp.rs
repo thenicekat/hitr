@@ -698,11 +698,18 @@ fn matches_secrets(body: &str, parsed: Option<&Value>, secrets: &[String]) -> bo
         });
         patterns.iter().any(|pattern| text.contains(pattern))
     };
-    matches(body)
-        || match parsed {
-            Some(value) => walk(value, &matches),
-            None => serde_json::from_str::<Value>(body).is_ok_and(|value| walk(&value, &matches)),
-        }
+    // Without JSON escapes, every decoded key and string occurs verbatim
+    // in the wire text. Only escapes can hide a match from the first scan.
+    if matches(body) {
+        return true;
+    }
+    if !body.contains('\\') {
+        return false;
+    }
+    match parsed {
+        Some(value) => walk(value, &matches),
+        None => serde_json::from_str::<Value>(body).is_ok_and(|value| walk(&value, &matches)),
+    }
 }
 
 fn filter_body(body: String, secrets: &[String]) -> Option<String> {
