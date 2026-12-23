@@ -19,7 +19,8 @@ pub(super) const READ_ONLY: &str = "https://api.githubcopilot.com/mcp/x/all/read
 pub(super) const ALL: &str = "https://api.githubcopilot.com/mcp/x/all";
 const DEVICE: &str = "https://github.com/login/device";
 const ERROR: &str = "GitHub sign-in failed. Check your connection and GitHub App permissions.";
-const CLI_ERROR: &str = "Sign in to github.com with gh auth login, then try again.";
+const CLI_ERROR: &str =
+    "Couldn’t verify your GitHub CLI account. Check your sign-in in Terminal and try again.";
 const TIMEOUT: &str = "This code expired. Start GitHub sign-in again.";
 
 fn app_id() -> Option<String> {
@@ -73,32 +74,82 @@ fn valid_login(name: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
 }
 
-pub(crate) async fn accounts() -> Result<Vec<String>, &'static str> {
+fn status_command() -> Result<Command, &'static str> {
     let mut cmd = command()?;
-    cmd.args([
-        "auth",
-        "status",
-        "--hostname",
-        "github.com",
-        "--json",
-        "hosts",
-        "--jq",
-        r#".hosts["github.com"][] | select(.state=="success") | .login"#,
-    ]);
-    let result = timeout(Duration::from_secs(15), cmd.output())
+    cmd.args(["auth", "status", "--hostname", "github.com"])
+        .env("NO_COLOR", "1")
+        .stderr(Stdio::piped());
+    Ok(cmd)
+}
+
+pub(crate) async fn accounts() -> Result<Vec<String>, &'static str> {
+    timeout(Duration::from_secs(15), discover_accounts())
         .await
         .map_err(|_| CLI_ERROR)?
+}
+
+async fn discover_accounts() -> Result<Vec<String>, &'static str> {
+    let result = status_command()?
+        .args(["--json", "hosts"])
+        .output()
+        .await
         .map_err(|_| CLI_ERROR)?;
-    let names: Vec<_> = std::str::from_utf8(&result.stdout)
-        .map_err(|_| CLI_ERROR)?
-        .lines()
-        .filter(|s| valid_login(s))
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    if !result.status.success() && stderr.contains("unknown flag: --json") {
+        // Older gh versions (including 2.75) print account status on stderr.
+        let legacy = status_command()?.output().await.map_err(|_| CLI_ERROR)?;
+        return legacy_accounts(&legacy.stdout, &legacy.stderr);
+    }
+    if stderr.contains("You are not logged into") {
+        return Ok(vec![]);
+    }
+    if !result.status.success() {
+        return Err(CLI_ERROR);
+    }
+    json_accounts(&result.stdout)
+}
+
+fn json_accounts(stdout: &[u8]) -> Result<Vec<String>, &'static str> {
+    let status: Value = serde_json::from_slice(stdout).map_err(|_| CLI_ERROR)?;
+    let hosts = status["hosts"].as_object().ok_or(CLI_ERROR)?;
+    let Some(accounts) = hosts.get("github.com") else {
+        return Ok(vec![]);
+    };
+    let entries = accounts.as_array().ok_or(CLI_ERROR)?;
+    let names: Vec<_> = entries
+        .iter()
+        .filter(|a| a["state"] == "success")
+        .filter_map(|a| a["login"].as_str())
+        .filter(|name| valid_login(name))
         .map(str::to_owned)
         .collect();
-    if !result.status.success() || names.is_empty() {
+    if names.is_empty() && !entries.is_empty() {
         return Err(CLI_ERROR);
     }
     Ok(names)
+}
+
+fn legacy_accounts(stdout: &[u8], stderr: &[u8]) -> Result<Vec<String>, &'static str> {
+    let stdout = String::from_utf8_lossy(stdout);
+    let stderr = String::from_utf8_lossy(stderr);
+    let mut names = Vec::new();
+    for line in stdout.lines().chain(stderr.lines()).map(str::trim) {
+        if line.starts_with("You are not logged into") {
+            return Ok(vec![]);
+        }
+        if let Some(login) = line
+            .strip_prefix("✓ Logged in to github.com account ")
+            .and_then(|rest| rest.split_whitespace().next())
+            .filter(|name| valid_login(name))
+        {
+            names.push(login.to_owned());
+        }
+    }
+    if names.is_empty() {
+        Err(CLI_ERROR)
+    } else {
+        Ok(names)
+    }
 }
 
 pub(super) async fn cli(login: &str) -> Result<Tokens, &'static str> {
@@ -242,4 +293,57 @@ async fn post(http: &Client, url: &str, fields: &[(&str, &str)]) -> Result<Value
         .await
         .map_err(|_| ERROR)?;
     super::oauth::json_response(response, ERROR).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn json_status_distinguishes_missing_and_unverified_accounts() {
+        let status = br#"{"hosts":{"github.com":[
+            {"login":"good","state":"success","token":"private"},
+            {"login":"bad","state":"error"},
+            {"login":"bad/name","state":"success"}
+        ]}}"#;
+        assert_eq!(json_accounts(status).unwrap(), ["good"]);
+        assert!(json_accounts(br#"{"hosts":{}}"#).unwrap().is_empty());
+        assert_eq!(
+            json_accounts(br#"{"hosts":{"github.com":[{"state":"error"}]}}"#),
+            Err(CLI_ERROR)
+        );
+        assert_eq!(json_accounts(b"private"), Err(CLI_ERROR));
+    }
+
+    #[test]
+    fn legacy_status_only_returns_verified_github_logins() {
+        let output = "github.com
+  ✓ Logged in to github.com account first (keyring)
+  - Token: private
+  X Failed to log in to github.com account expired
+  ✓ Logged in to github.com account bad/name
+  ✓ Logged in to example.org account ignored
+  ✓ Logged in to github.com account second (keyring)";
+        assert_eq!(
+            legacy_accounts(b"", output.as_bytes()).unwrap(),
+            ["first", "second"]
+        );
+        assert_eq!(
+            legacy_accounts(output.as_bytes(), b"").unwrap(),
+            ["first", "second"]
+        );
+        assert!(
+            legacy_accounts(b"", b"You are not logged into any GitHub hosts.")
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(legacy_accounts(b"", b"network error"), Err(CLI_ERROR));
+    }
+
+    #[tokio::test]
+    #[ignore = "Checks accounts with the installed GitHub CLI"]
+    async fn installed_github_accounts() {
+        let names = accounts().await.unwrap();
+        println!("GitHub CLI returned {} accounts", names.len());
+    }
 }
