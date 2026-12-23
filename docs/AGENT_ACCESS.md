@@ -12,6 +12,17 @@ Under **Model**, choose **Default model** to let the CLI decide, select a model 
 
 Hitr looks for the CLI in `~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`, `~/.npm-global/bin`, `~/.volta/bin` and the NVM default when it names a specific installed version. Use a current CLI. Hitr runs Codex with `--ignore-user-config` and Claude Code with `--safe-mode`. Codex can still include global instructions from its own `AGENTS.md`. The test does not load your shell profile or inherit API keys from the environment.
 
+## Find suggested notes
+
+1. Save a signed-in AI provider, unlock the vault and enable MCP. In **Plugins**, connect the services you want and enable the relevant read-only tools. Enabling a tool gives all local MCP clients access while MCP is on and the vault is unlocked.
+2. Open **Notes → Find suggestions**. Edit the prompt, for example “Find my outstanding reviews and issues due this week.” Include any channel IDs, project names or date ranges that will help narrow the search.
+3. Choose one or more connected plugins or use **Select all**. Plugins with no enabled reads stay visible but unavailable. Click **Generate suggestions** to run once. Nothing runs on a schedule.
+4. Review up to five drafts. HITR identifies the source and includes a link when it can validate a URL from the plugin. Edit the task and context, then choose **Accept as note** to create an unchecked task. **Dismiss** drops one draft. **Done** discards the remaining drafts.
+
+The model chooses which tools to request. HITR supplies a catalog of enabled reads from the selected plugins and runs each request through its MCP permission checks. The model can request tool schemas and follow-up reads, such as listing Slack channels before reading messages. HITR allows up to three batches, 12 read calls including link lookups, and three minutes total. The selection limits which services are available. A run may use only some of them. No saved API requests or write tools are included.
+
+Scans may use multiple model prompts and count toward your plan. Review [what data is shared](PRIVACY.md#local-ai-provider) before you start. **Cancel** stops the local scan. It cannot retract data already sent. Locking the vault or changing plugin access also stops the run. Check **Agent Access → Activity** for individual tool calls.
+
 ## Plugins
 
 Open the **Plugins** tab in the API workspace. Search by app name or purpose and filter by category. **Add** shows available plugins. Select a provider for setup and tool permissions, or find it directly with ⌘K. **Manage** remembers successful connections on this HITR profile, including signed-out plugins. Disconnect a plugin to erase its saved credentials and tool grants, then use **Uninstall** to remove it from Manage. Neither action changes your account on the remote service.

@@ -295,6 +295,24 @@ fn local_command(agent: AgentCli) -> Result<(tempfile::TempDir, Command), &'stat
     Ok((dir, cmd))
 }
 
+#[cfg(unix)]
+pub(crate) async fn infer(settings: &AgentSettings, prompt: &str) -> Result<Vec<u8>, String> {
+    if settings != &agent_settings()? {
+        return Err("AI provider changed. Reopen suggestions and try again.".into());
+    }
+    let agent = settings
+        .selected
+        .ok_or("Select an AI provider in Agent Access.")?;
+    let (_dir, cmd) = local_command(agent)?;
+    let cmd = inference_command(agent, settings.model(agent), cmd)?;
+    let error = "Couldn’t generate suggestions. Check your provider in Agent Access.";
+    let (success, bytes) = run(cmd, Some(prompt), 90, error).await?;
+    if !success {
+        return Err(error.into());
+    }
+    Ok(bytes)
+}
+
 fn inference_command(
     agent: AgentCli,
     model: &str,

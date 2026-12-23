@@ -245,3 +245,31 @@
   .format-group + .format-group { padding-left:3px; }
   .format-toolbar button { width:25px; }
 }
+
+.note-library .find-suggestions { justify-content: flex-start; margin-bottom: 8px; padding-inline: 8px; color: var(--accent); }
+.pad .modal.suggestions { width: min(100%, 530px); background: var(--bg); }
+.suggestion-heading, .suggestion-actions, .pad .suggestion-source {
+  display: flex; gap: 8px; align-items: center;
+}
+.suggestion-heading { justify-content: space-between; }
+.pad .suggestion-heading h3 { margin: 0; }
+.pad .suggestions p { margin: 6px 0 12px; overflow-wrap: anywhere; }
+.pad #suggestion-prompt {
+  display:block; width:100%; resize:vertical; margin:6px 0 14px; padding:9px 11px;
+  background:var(--bg2); color:var(--fg); font:inherit; line-height:1.5;
+  border:1px solid var(--edge); border-radius:var(--control-radius);
+}
+.suggestion-plugins { max-height:min(32vh,240px); overflow:auto; margin:6px 0 12px; }
+.pad .suggestions .suggestion-source {
+  display:flex; cursor:pointer; color:var(--fg); font-weight:550; margin:0;
+  padding:9px 6px; border-bottom:1px solid var(--border);
+}
+.suggestion-source small { margin-left:auto; color:var(--fg-dim); font-weight:400; font-size:12px; }
+.suggestion-source:has(input:disabled) { color:var(--fg-mute); cursor:default; }
+.suggestion-source:has(input:enabled):hover { background:var(--bg2); }
+.pad .suggestion-source input { width: auto; accent-color: var(--accent); }
+.suggestion { border-top: 1px solid var(--border); padding: 14px 0; }
+.suggestion:last-child { padding-bottom: 0; }
+.pad .suggestion input { font-weight: 600; }
+.pad .suggestion textarea { resize: vertical; margin: 6px 0; font: inherit; line-height: 1.45; }
+.suggestion-actions .source-link { margin-right: auto; color: var(--accent); }

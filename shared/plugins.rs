@@ -114,6 +114,8 @@ pub struct PluginStatus {
     pub connected: bool,
     pub total: usize,
     pub enabled: usize,
+    #[serde(default)]
+    pub enabled_reads: usize,
     pub revision: u32,
     #[serde(default)]
     pub configured: bool,

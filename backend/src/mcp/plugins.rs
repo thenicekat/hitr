@@ -14,6 +14,7 @@ mod pkce;
 mod slack;
 mod store;
 mod stream;
+pub(crate) mod suggestions;
 const STALE: &str = "The provider session ended. Refresh tools and retry.";
 #[cfg(test)]
 mod tests;
@@ -125,6 +126,14 @@ impl Gateway {
                     connected: session.is_some(),
                     total: session.map_or(0, |s| s.routes.len()),
                     enabled: session.map_or(0, |s| s.allowed.len()),
+                    enabled_reads: session.map_or(0, |s| {
+                        s.allowed
+                            .iter()
+                            .filter(|key| {
+                                s.routes.get(*key).is_some_and(|r| r.kind == ToolKind::Read)
+                            })
+                            .count()
+                    }),
                     configured: hosted::client_id(provider).is_some(),
                     write_scope: hosted::write_scope(provider),
                     browser: !provider.coming_soon()
@@ -469,6 +478,15 @@ impl Broker {
     }
 
     async fn remote(&self, key: &str, args: Value) -> Result<Value, &'static str> {
+        self.call_plugin(key, args, None).await
+    }
+
+    async fn call_plugin(
+        &self,
+        key: &str,
+        args: Value,
+        scan_revision: Option<u32>,
+    ) -> Result<Value, &'static str> {
         if !args.is_object() {
             return Err(INVALID);
         }
@@ -493,6 +511,12 @@ impl Broker {
                 .filter(|s| s.allowed.contains(key))
                 .ok_or("Enable this tool in Plugins first.")?;
             let route = session.routes.get(key).ok_or(CHANGED)?;
+            // A scan pins the exact catalog shown at selection time. The public
+            // key can differ from the upstream name for namespaced or long tools.
+            if scan_revision.is_some_and(|rev| rev != data.revision || route.kind != ToolKind::Read)
+            {
+                return Err(CHANGED);
+            }
             (
                 route.client.clone(),
                 route.kind,

@@ -63,6 +63,8 @@ Use a request's actions menu to copy cURL, duplicate it as a draft, or move it t
 
 ## Notes, tasks and reminders
 
+In the main Notes sidebar, **Find suggestions** uses a prompt and the connected plugins you select to draft tasks for review. [Set up an AI provider and choose read permissions](AGENT_ACCESS.md#find-suggested-notes) before generating suggestions.
+
 Open **Notes** to see the note list in the sidebar and edit the selected note on the right. In the floating window, click the note title to see the same list. Press **⌘F** to search titles and text. Use the arrow keys to choose a result, Enter to open it, or Escape to resume writing.
 
 Choose **Organize note** to pin a note or move it to a folder. Type a new folder name to create one. Clearing the name removes the note from its folder. The **All notes** menu filters by folder, pinned notes, open tasks, or reminders.

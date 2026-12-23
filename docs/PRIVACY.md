@@ -6,6 +6,10 @@ Hitr has no account, cloud sync, or telemetry. Requests go to the addresses you 
 
 The AI provider is off by default. Hitr saves the selected CLI and optional model IDs in unencrypted `config.json`. Sign-in stays with the CLI. Hitr checks sign-in and requests model names and IDs from the local CLI. The CLI may refresh its list online. These checks send no prompt or workspace data. **Test connection** sends a fixed prompt through the selected CLI, which may use a remote model and consume account usage. Codex can include global instructions from its own profile. Hitr does not save the response. This test works independently of the vault and MCP.
 
+[Suggested notes](AGENT_ACCESS.md#find-suggested-notes) run only when you request them with the vault unlocked and MCP enabled. HITR sends your prompt, selected read tool names and schemas, the Slack user ID when available for a selected Slack account, and excerpts of tool results to the chosen CLI. Its provider may process the data remotely. Each read contributes up to 6,400 bytes of excerpts. Follow-up prompts can repeat previous excerpts. The model can use results to request further reads from the selected services. Select only services whose information you want used together. HITR excludes saved requests and tools that can make changes.
+
+HITR keeps drafts in memory. Accepted notes and their source references are saved in the ordinary unencrypted notebook and included in exports. HITR never posts a draft back to a plugin.
+
 ## Agent activity
 
 Hitr keeps active MCP calls and up to 20 finished calls in memory for the app session. Activity includes the saved name, environment, method, start time and outcome, plus HTTP status and latency when available. Calls in both approval modes appear. Timed grants live in memory. Hitr stores ongoing grants by environment file path and mode in `mcp-allowed-environments.json`. Pending reviews can also show a destination and a redacted body preview. Hitr removes the preview from the feed when the review ends. It does not save the feed to response history. Locking the vault pauses MCP and leaves existing activity metadata visible.

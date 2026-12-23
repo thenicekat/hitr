@@ -10,7 +10,7 @@ fn reply(status: u16, value: Value) -> String {
 pub(super) fn ok(value: Value) -> String {
     reply(200, value)
 }
-fn local(provider: Provider, responses: Vec<String>) -> (Arc<api::Api>, HttpsServer) {
+pub(super) fn local(provider: Provider, responses: Vec<String>) -> (Arc<api::Api>, HttpsServer) {
     let (base, cert, requests) = https_server(|_| responses);
     let http = reqwest::Client::builder()
         .no_proxy()
@@ -33,14 +33,19 @@ fn local(provider: Provider, responses: Vec<String>) -> (Arc<api::Api>, HttpsSer
         requests,
     )
 }
-async fn attach(broker: &Broker, client: &Arc<api::Api>) {
+pub(super) async fn attach(broker: &Broker, client: &Arc<api::Api>) {
     let session = client.discover().await.unwrap();
     let gw = &broker.access.plugins;
     let mut data = gw.data.lock().unwrap();
     data.sessions.insert(client.provider, session);
     gw.publish(&mut data, client.provider);
 }
-fn enable(broker: &Broker, p: Provider, name: &str, confirmed: bool) -> Result<(), &'static str> {
+pub(super) fn enable(
+    broker: &Broker,
+    p: Provider,
+    name: &str,
+    confirmed: bool,
+) -> Result<(), &'static str> {
     let gw = &broker.access.plugins;
     gw.set_tool(p, name.into(), true, gw.status()[0].revision, confirmed)
 }
@@ -136,7 +141,7 @@ async fn grafana_mcp_socket() {
     assert!(server.join().unwrap()[1].contains("tags=demo"));
 }
 
-fn slack_auth(scopes: &str, bot: bool) -> String {
+pub(super) fn slack_auth(scopes: &str, bot: bool) -> String {
     let mut auth = json!({"ok":true,"team_id":"T123","user_id":"U123"});
     if bot {
         auth["bot_id"] = json!("B123");

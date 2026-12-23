@@ -49,6 +49,7 @@ pub(super) struct Session {
     pub routes: BTreeMap<String, Route>,
     pub allowed: BTreeSet<String>,
     pub account: Option<String>,
+    pub slack_user: Option<String>,
 }
 
 impl Session {

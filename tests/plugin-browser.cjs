@@ -124,7 +124,32 @@ async function run() {
                   warnings: [],
                 };
               case 'load_notes_preferences':
-                return { follow_system: true, tint: 'Graphite' };
+                return { dark: false, follow_system: true, tint: 'Graphite', text_size: 15, always_on_top: true };
+              case 'load_notes':
+                return { active_id: '1', notes: [{ id: '1', title: 'Draft', html: '<p>Draft</p>' }] };
+              case 'cancel_suggestions':
+                window.stopScan('Suggestion scan cancelled.');
+                break;
+              case 'suggest_notes':
+                if (window.pauseScan) {
+                  return new Promise((_, reject) => { window.stopScan = reject; });
+                }
+                window.suggestionRequest = a.request;
+                return [
+                  {title: 'Send an update', reason: 'You offered to follow up.', source: 'slack', url: 'https://team.slack.com/archives/C123/p100'},
+                  {title: 'Review changes', reason: 'Your review was requested.', source: 'linear', url: null},
+                  {title: 'Confirm deadline', reason: 'Your team needs a date.', source: 'slack', url: null},
+                ];
+              case 'accept_suggestion':
+                window.accepted = a.suggestion;
+                if (window.rejectSave) throw 'Fixture save failed';
+                return { active_id: '2', notes: [
+                  { id: '1', title: 'Draft', html: '<p>Draft</p>' },
+                  { id: '2', title: a.suggestion.title, html: '<div data-task-id="suggested-2">Review docs</div>' },
+                ] };
+              case 'open_note_link':
+                window.openedSource = a.url;
+                break;
               case 'vault_status':
                 return { exists: true, unlocked: true };
               case 'agent_settings':
@@ -146,7 +171,10 @@ async function run() {
                 break;
               case 'mcp_help':
                 return {
-                  plugins,
+                  plugins: window.suggestionMode ? plugins.map(p => ({
+                    ...p, revision: 9, connected: ['slack','github','linear','grafana'].includes(p.provider),
+                    enabled_reads: p.provider === 'grafana' ? 0 : 2,
+                  })) : plugins,
                   status: { state: 'ready' },
                   enabled: true,
                   client_config: '{"mcpServers":{}}',
@@ -411,6 +439,59 @@ async function run() {
       await page.locator('#workspace-agent-access-tab').click();
       await ai.getByText('Signed in', { exact: true }).waitFor();
       assert.equal(await model.inputValue(), 'fixture-model');
+      await page.evaluate(() => { window.suggestionMode = true; });
+      await page.locator('#workspace-notes-tab').click();
+      await page.getByRole('button', { name: 'Find suggestions' }).click();
+      const dialog = page.getByRole('dialog', { name: 'Suggested notes' });
+      const generate = dialog.getByText('Generate suggestions');
+      await dialog.getByLabel('Slack', { exact: true }).waitFor();
+      assert.ok(await generate.isDisabled());
+      assert.ok(await dialog.getByLabel('Grafana', { exact: true }).isDisabled());
+      assert.equal(await dialog.getByLabel('Notion', { exact: true }).count(), 0);
+      await dialog.getByText('Select all', { exact: true }).click();
+      assert.equal(await dialog.locator('input:checked').count(), 3);
+      await dialog.getByText('Clear selection').click();
+      assert.ok(await generate.isDisabled());
+      await dialog.getByLabel('Slack', { exact: true }).check();
+      await dialog.getByLabel('Linear', { exact: true }).check();
+      const prompt = dialog.getByLabel('What should Codex look for?');
+      await prompt.fill('  ');
+      assert.ok(await generate.isDisabled());
+      await prompt.fill('Find assignments for this week');
+      assert.equal(await page.evaluate(() => window.suggestionRequest), undefined);
+      await page.evaluate(() => { window.pauseScan = true; });
+      await generate.click();
+      await dialog.getByText('Cancel').click();
+      await dialog.getByText('Suggestion scan cancelled.').waitFor();
+      await page.evaluate(() => { window.pauseScan = false; });
+      await generate.click();
+      await dialog.getByText('Open in Slack', {exact: false}).click();
+      assert.equal(await page.evaluate(() => window.openedSource), 'https://team.slack.com/archives/C123/p100');
+      const request = await page.evaluate(() => window.suggestionRequest);
+      assert.equal(request.settings.selected, 'codex');
+      assert.deepEqual(request.providers, ['slack', 'linear']);
+      assert.equal(request.revision, 9);
+      assert.equal(request.prompt, 'Find assignments for this week');
+      await dialog.getByText('Linear', { exact: true }).waitFor();
+      assert.equal(await dialog.getByText('Open in Linear').count(), 0);
+      await dialog.getByText('Dismiss').first().click();
+      const tasks = dialog.getByLabel('Task', {exact: true});
+      await tasks.first().fill('Review docs');
+      await page.evaluate(() => { window.rejectSave = true; });
+      await dialog.getByText('Accept as note').first().click();
+      await dialog.getByText(/Fixture save failed/).waitFor();
+      assert.equal(await tasks.count(), 2);
+      await page.evaluate(() => { window.rejectSave = false; });
+      await dialog.getByText('Accept as note').first().click();
+      await tasks.nth(1).waitFor({state: 'detached'});
+      assert.equal(await tasks.count(), 1);
+      assert.equal(await tasks.inputValue(), 'Confirm deadline');
+      await dialog.getByText('Done', {exact: true}).click();
+      await dialog.waitFor({state: 'hidden'});
+      assert.equal(await page.evaluate(() => window.accepted.title), 'Review docs');
+      await page.locator('#note-editor [data-task-id="suggested-2"]').waitFor();
+      await page.evaluate(() => { window.suggestionMode = false; });
+      await page.locator('#workspace-agent-access-tab').click();
       await choose('Off');
       await choose('Save provider');
       await ai.getByText('Provider settings saved.').waitFor();

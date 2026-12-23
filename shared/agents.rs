@@ -1,4 +1,5 @@
 //! The CLI owns authentication. Only the selection and model IDs are preferences.
+use super::plugin_types::Provider;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -44,4 +45,20 @@ pub enum AgentStatus {
     Missing,
     SignedOut,
     SignedIn,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SuggestionRequest {
+    pub settings: AgentSettings,
+    pub providers: Vec<Provider>,
+    pub revision: u32,
+    pub prompt: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Suggestion {
+    pub title: String,
+    pub reason: String,
+    pub source: Provider,
+    pub url: Option<String>,
 }

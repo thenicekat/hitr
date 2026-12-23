@@ -331,6 +331,27 @@ async fn refresh_plugin(
 }
 
 #[tauri::command]
+fn cancel_suggestions(window: tauri::WebviewWindow) -> Result<(), String> {
+    plugin_window(&window)?;
+    #[cfg(unix)]
+    mcp::plugins::suggestions::cancel();
+    Ok(())
+}
+
+#[tauri::command]
+async fn suggest_notes(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+    request: agent_types::SuggestionRequest,
+) -> Result<Vec<agent_types::Suggestion>, String> {
+    plugin_window(&window)?;
+    #[cfg(unix)]
+    return mcp::plugins::suggestions::generate(&state, request).await;
+    #[cfg(not(unix))]
+    Err("Plugin suggestions are unavailable on this platform.".into())
+}
+
+#[tauri::command]
 fn plugin_tools(
     window: tauri::WebviewWindow,
     state: State<AppState>,
@@ -1460,6 +1481,9 @@ pub fn run() {
             agents::agent_status,
             agents::agent_models,
             agents::test_agent,
+            suggest_notes,
+            cancel_suggestions,
+            notes_store::accept_suggestion,
             mcp_help,
             mcp_activity,
             decide_mcp_request,

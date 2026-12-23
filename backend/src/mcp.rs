@@ -829,20 +829,24 @@ fn http_client_builder() -> reqwest::ClientBuilder {
         .timeout(Duration::from_secs(20))
 }
 
-async fn serve(app: &AppHandle) -> Result<(), String> {
-    let dir = bridge_dir().map_err(|e| e.to_string())?;
-    let state = app.state::<AppState>();
+fn desktop_broker(state: &AppState) -> Result<Broker, String> {
     let client = http_client_builder()
         .build()
         .map_err(|err| err.to_string())?;
-    let broker = Broker {
+    Ok(Broker {
         provider: None,
         access: state.mcp_access.clone(),
         vault: state.vault.clone(),
         collection: state.collection.clone(),
         client,
         requests: Arc::new(Semaphore::new(4)),
-    };
+    })
+}
+
+async fn serve(app: &AppHandle) -> Result<(), String> {
+    let dir = bridge_dir().map_err(|e| e.to_string())?;
+    let state = app.state::<AppState>();
+    let broker = desktop_broker(&state)?;
     let (_lock, listener) = listen(&dir).map_err(|err| err.to_string())?;
     *state.mcp_status.lock().unwrap() = Status::Ready;
     let connections = Arc::new(Semaphore::new(8));

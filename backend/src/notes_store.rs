@@ -1,5 +1,6 @@
 #[path = "../../shared/notes.rs"]
 mod notes;
+use crate::{agent_types::Suggestion, plugin_types::Provider};
 use notes::{DeletedNote, NoteDetails, NotesBook, SavedNote};
 use serde::Deserialize;
 use std::{path::Path, sync::Mutex};
@@ -234,6 +235,95 @@ fn create_note_at(path: &Path) -> Result<NotesBook, String> {
 }
 
 #[tauri::command]
+pub fn accept_suggestion(suggestion: Suggestion) -> Result<NotesBook, String> {
+    let _lock = LOCK.lock().map_err(|e| e.to_string())?;
+    accept_at(&path()?, suggestion)
+}
+
+// Only link to the source service. A document can itself contain arbitrary URLs.
+pub(crate) fn source_link(source: Provider, raw: &str) -> Option<String> {
+    use Provider::*;
+    let domains: &[&str] = match source {
+        GitHub => &["github.com"],
+        Grafana => &["grafana.net", "grafana.com"],
+        Vercel => &["vercel.com"],
+        Netlify => &["netlify.com"],
+        Slack => &["slack.com"],
+        Notion => &["notion.so", "notion.com"],
+        Granola => &["granola.ai", "granola.so"],
+        Fireflies => &["fireflies.ai"],
+        Todoist => &["todoist.com"],
+        Dropbox => &["dropbox.com"],
+        Canva => &["canva.com"],
+        Stripe => &["stripe.com"],
+        Klaviyo => &["klaviyo.com"],
+        Wix => &["wix.com"],
+        Webflow => &["webflow.com"],
+        Linear => &["linear.app"],
+        Atlassian => &["atlassian.net", "atlassian.com"],
+        Monday => &["monday.com"],
+        Airtable => &["airtable.com"],
+        ClickUp => &["clickup.com"],
+        Amplitude => &["amplitude.com"],
+        PostHog => &["posthog.com"],
+        Semrush => &["semrush.com"],
+        Gmail | GoogleDrive | GoogleCalendar | OutlookEmail | OutlookCalendar => return None,
+    };
+    if raw.len() > 2048 || raw.contains(char::is_control) {
+        return None;
+    }
+    let url = url::Url::parse(raw).ok()?;
+    let host = url.domain()?;
+    if url.scheme() != "https"
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.port().is_some()
+        || !domains
+            .iter()
+            .any(|d| host == *d || host.ends_with(&format!(".{d}")))
+    {
+        return None;
+    }
+    Some(url.into())
+}
+
+fn accept_at(path: &Path, suggestion: Suggestion) -> Result<NotesBook, String> {
+    let url = suggestion
+        .url
+        .as_deref()
+        .map(|url| source_link(suggestion.source, url).ok_or("Invalid source link."))
+        .transpose()?;
+    let title = suggestion.title.trim();
+    if title.is_empty() || title.chars().count() > 120 || suggestion.reason.chars().count() > 320 {
+        return Err("Check the task and description.".into());
+    }
+    let escape = |s: &str| {
+        s.replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;")
+            .replace('"', "&quot;")
+    };
+    let mut book = read(path)?;
+    let mut note = blank_note(&book)?;
+    note.title = title.chars().take(60).collect();
+    let source = escape(suggestion.source.name());
+    let reference = match url {
+        Some(url) => format!(r#"<a href="{}">Open in {source}</a>"#, escape(&url)),
+        None => format!("From {source}"),
+    };
+    note.html = format!(
+        r#"<div data-task-id="suggested-{}">{}</div><p>{}</p><p>{reference}</p>"#,
+        note.id,
+        escape(title),
+        escape(suggestion.reason.trim()),
+    );
+    book.active_id = note.id.clone();
+    book.notes.push(note);
+    write(path, &book)?;
+    Ok(book)
+}
+
+#[tauri::command]
 pub fn delete_note(id: String, text: String, title: String) -> Result<NotesBook, String> {
     let _lock = LOCK.lock().map_err(|e| e.to_string())?;
     delete_note_at(&path()?, &id, text, title)
@@ -329,6 +419,58 @@ mod tests {
             })
             .collect();
         write(path, &book).unwrap();
+    }
+
+    #[test]
+    fn accepting_suggestions_preserves_existing_notes_and_escapes_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("notes.json");
+        seed_book(&path, &["1"], "1");
+        let mut suggestion = Suggestion {
+            title: "Review <docs>".into(),
+            reason: "<img src=x> & more".into(),
+            source: Provider::GitHub,
+            url: Some("https://github.com/o/r/pull/1".into()),
+        };
+        accept_at(&path, suggestion.clone()).unwrap();
+        let book = read(&path).unwrap();
+        assert_eq!(book.active_id, "2");
+        assert_eq!(book.notes[0].html, "<p>Note 1</p>");
+        assert!(book.notes[1].html.contains(r#"data-task-id="suggested-2""#));
+        assert!(book.notes[1].html.contains("Review &lt;docs&gt;"));
+        assert!(!book.notes[1].html.contains("<img"));
+        assert!(book.notes[1].html.contains("https://github.com/o/r/pull/1"));
+        suggestion.url = Some("javascript:alert(1)".into());
+        assert!(accept_at(&path, suggestion).is_err());
+        assert_eq!(read(&path).unwrap().notes.len(), 2);
+    }
+
+    #[test]
+    fn suggestion_links_stay_on_the_source_domain_and_are_optional() {
+        for bad in [
+            "https://linear.app.evil.org/t",
+            "https://user@linear.app/t",
+            "http://linear.app/t",
+            "https://github.com/t",
+        ] {
+            assert!(source_link(Provider::Linear, bad).is_none());
+        }
+        assert!(source_link(Provider::Linear, "https://linear.app/team/issue/DEV-1").is_some());
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("notes.json");
+        seed_book(&path, &["1"], "1");
+        let book = accept_at(
+            &path,
+            Suggestion {
+                title: "Check alerts".into(),
+                reason: "Alert".into(),
+                source: Provider::Grafana,
+                url: None,
+            },
+        )
+        .unwrap();
+        assert!(book.notes[1].html.contains("From Grafana"));
+        assert!(!book.notes[1].html.contains("href="));
     }
 
     #[test]

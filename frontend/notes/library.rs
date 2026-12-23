@@ -59,6 +59,7 @@ pub(super) fn NoteLibrary(
     disabled: bool,
     compact: bool,
     on_action: EventHandler<NoteAction>,
+    on_suggest: Option<EventHandler<()>>,
     on_close: EventHandler<()>,
 ) -> Element {
     let mut query = use_signal(String::new);
@@ -135,6 +136,14 @@ pub(super) fn NoteLibrary(
                             for folder in folders { option { value: "folder:{folder}", "{folder}" } }
                         }
                     }
+                }
+            }
+            if let Some(open) = on_suggest {
+                button {
+                    class: "btn ghost find-suggestions", disabled,
+                    onclick: move |_| open.call(()),
+                    Icon { symbol: Symbol::Agent }
+                    "Find suggestions"
                 }
             }
             div { class: "list note-results",

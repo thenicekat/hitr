@@ -94,6 +94,9 @@ command!(save_agent_settings(settings: AgentSettings) -> ());
 command!(agent_status(agent: AgentCli) -> AgentStatus);
 command!(agent_models(agent: AgentCli) -> Vec<AgentModel>);
 command!(test_agent() -> ());
+command!(cancel_suggestions() -> ());
+command!(suggest_notes(request: SuggestionRequest) -> Vec<Suggestion>);
+command!(accept_suggestion(suggestion: Suggestion) -> NotesBook);
 
 command!(mcp_help() -> McpHelp);
 command!(mcp_activity() -> Vec<AgentCall>);

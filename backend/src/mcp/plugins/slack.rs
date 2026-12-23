@@ -176,7 +176,7 @@ pub(super) async fn discover(api: &Arc<Api>) -> Result<Session, &'static str> {
         scopes = header.split(',').map(|s| s.trim().to_owned()).collect();
     }
     api.credentials.lock().await.scopes = scopes.clone();
-    api.session(
+    let mut session = api.session(
         account,
         TOOLS.iter().filter(|s| {
             !(bot && matches!(s.name, "thread_replies" | "search_messages"))
@@ -184,7 +184,11 @@ pub(super) async fn discover(api: &Arc<Api>) -> Result<Session, &'static str> {
                     .split(',')
                     .any(|k| scopes.iter().any(|p| p == k))
         }),
-    )
+    )?;
+    if !bot {
+        session.slack_user = Some(id("user_id")?.to_owned());
+    }
+    Ok(session)
 }
 
 pub(super) async fn call(api: &Api, name: &str, args: &Value) -> Result<Value, &'static str> {

@@ -4,6 +4,7 @@ use crate::{
 };
 mod library;
 mod onboarding;
+mod suggestions;
 
 use self::{library::NoteLibrary, onboarding::Onboarding};
 use dioxus::prelude::*;
@@ -22,6 +23,7 @@ enum Unlock {
 enum NoteAction {
     Select(String),
     Create,
+    Accept(crate::types::Suggestion),
     Delete,
     Restore,
     DismissUndo,
@@ -70,6 +72,8 @@ pub(super) fn Notebook(
     let mut activity_open = use_signal(|| false);
     let mut vault_status = use_signal(|| None::<(bool, bool)>);
     let mut unlocking = use_signal(|| None::<Unlock>);
+    let mut suggesting = use_signal(|| false);
+    let mut drafts = use_signal(|| None::<Vec<crate::types::Suggestion>>);
     let mut organizing = use_signal(|| false);
     let mut saving_details = use_signal(|| false);
     let mut outlines = use_signal(Vec::<NoteOutline>::new);
@@ -169,6 +173,7 @@ pub(super) fn Notebook(
         let dirty = html != saved();
         let failure = match &action {
             NoteAction::Select(_) | NoteAction::Create => "Couldn't switch notes",
+            NoteAction::Accept(_) => "Couldn’t create the suggested note",
             NoteAction::Delete => "Couldn't delete note",
             NoteAction::Restore => "Couldn't restore note",
             NoteAction::DismissUndo => "Couldn't dismiss Undo",
@@ -183,6 +188,18 @@ pub(super) fn Notebook(
                 match action {
                     NoteAction::Select(id) => api::select_note(&id).await,
                     NoteAction::Create => api::create_note().await,
+                    NoteAction::Accept(draft) => {
+                        let book = api::accept_suggestion(draft.clone()).await?;
+                        if let Some(items) = drafts.write().as_mut() {
+                            if let Some(index) = items.iter().position(|item| item == &draft) {
+                                items.remove(index);
+                            }
+                            if items.is_empty() {
+                                suggesting.set(false);
+                            }
+                        }
+                        Ok(book)
+                    }
                     NoteAction::Delete => api::delete_note(&id, &html, &title).await,
                     NoteAction::Restore => api::restore_deleted_note().await,
                     NoteAction::DismissUndo => api::dismiss_deleted_note().await,
@@ -548,6 +565,11 @@ pub(super) fn Notebook(
                 NoteLibrary {
                     notes: outlines, active_id, disabled: !ready() || busy() || onboarding_open() || organizing(), compact: false,
                     on_action: library_action, on_close: close_library,
+                    on_suggest: move |_| {
+                        settings.set(false);
+                        drafts.set(None);
+                        suggesting.set(true);
+                    },
                 }
             }
             section { class: "pad",
@@ -671,6 +693,16 @@ pub(super) fn Notebook(
                                 onclick: move |_| window_error.set(None),
                                 "×"
                             }
+                        }
+                    }
+                    if suggesting() && visible && !floating {
+                        suggestions::Suggestions {
+                            drafts, saving: busy() || !ready(), save_error: window_error(),
+                            on_accept: move |item| library_action.call(NoteAction::Accept(item)),
+                            on_close: move |_| {
+                                drafts.set(None);
+                                suggesting.set(false);
+                            },
                         }
                     }
                     if organizing() && visible {
